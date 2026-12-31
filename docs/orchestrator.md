@@ -71,7 +71,7 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 - Answer a question from `docs/` and the issue. If the answer is not there, ask the owner. Do not guess, and do not let a worker guess.
 - Send findings back to the worker that built the change, not to a new one.
 - Read reports, not whole changes. Your view of the whole is worth more than a second reading.
-- To see the checks, use `gh run list --branch NAME` and `gh run view ID --log-failed`. The token may not read them through `gh pr checks`.
+- To see the checks, use `gh pr checks NUMBER`, and `gh run view ID --log-failed` for what went wrong.
 - Before a merge, see that the sign-off names the reviewer that the issue asks for, and not the builder.
 - After a merge, wait for the run on `main`: `gh run list --branch main --limit 1`.
 - For a guarded folder, ask the owner in your session, once the second model has signed off, and write the same on the pull request. Say in at most five lines what changes for people, how it was shown, what the second model found, and what could still go wrong.

@@ -62,7 +62,7 @@ Whoever wrote a change never signs it off. GitHub cannot check that, because all
 | Needs owner | `needs-owner`: it waits for an approval, an answer, or something only the owner can do |
 | Done        | Closed: merged, or with a reason                                                       |
 
-Labels carry the state because GitHub does not let a token for one repository touch a board of a personal account.
+Labels carry the state, so one command shows it, and no board has to be kept in step.
 
 - **A milestone is a phase.** Its description says when the phase is done.
 - **A parent issue** groups the issues of one area, and shows how far it is.

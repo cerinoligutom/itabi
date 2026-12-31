@@ -7,8 +7,3 @@ defaultTabs:
   - title: Agent
   - title: Changes
     command: git status --short
-# Only the name. The value goes into Project Settings → Secrets & environment
-secrets:
-  - name: GH_TOKEN
-    description: A token for this repository only. docs/setting-up.md, step 3, says what it may do
-    required: true

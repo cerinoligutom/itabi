@@ -1,22 +1,19 @@
 # Setting up a computer
 
-For the owner, once per computer. Everything runs under his own GitHub account, and the agents get a token that can do less than he can.
+For the owner, once per computer. Everything runs with his own GitHub login, and the agents use it too.
 
 ## 1. The repository
 
-You need Node 26, pnpm 12 and GitHub's command line, `gh`.
+You need Node 26, pnpm 12 and GitHub's command line, `gh`, signed in as yourself. `gh auth status` shows whether it is.
 
 ```sh
-gh auth login          # as yourself, with HTTPS
-gh auth setup-git      # git now uses gh's login, or a token where one is set
-git clone https://github.com/cerinoligutom/itabi.git
+gh repo clone cerinoligutom/itabi
 cd itabi
 pnpm install
 pnpm check
 ```
 
-- **HTTPS, not SSH:** with an SSH key, git would skip the token of step 3, and the agents could reach all your repositories.
-- **Your address:** git writes it into every commit, for everybody to read. To keep it out, set `git config user.email` to the no-reply address that GitHub shows under Settings → Emails.
+Git writes your address into every commit, for everybody to read. To keep it out, set `git config user.email` to the no-reply address that GitHub shows under Settings → Emails.
 
 ## 2. GitHub's rules, once
 
@@ -25,39 +22,14 @@ node scripts/github/apply.ts         # shows every step, changes nothing
 node scripts/github/apply.ts --go    # does it
 ```
 
-This protects `main`, and makes a change in a guarded folder wait for your approval. Run it in a terminal outside Orca, because the agents' token may not do it.
+This protects `main`, and makes a change in a guarded folder wait for your approval. It changes settings, so run it yourself, and leave it to no agent.
 
 - **If a rule itself is broken** and nothing can be merged, switch it off for that one change under Settings → Rules, then run the script again.
 - **[Renovate](https://github.com/apps/renovate)** brings new versions of packages. Install it for this repository only. It can wait until the app has some.
 
-## 3. A token for the agents
+## 3. Orca
 
-[This link](https://github.com/settings/personal-access-tokens/new?name=Itabi%20agents&description=Coding%20agents%2C%20for%20the%20repository%20itabi%20only&target_name=cerinoligutom&expires_in=90&contents=write&issues=write&pull_requests=write&statuses=write&actions=read) fills in GitHub's form for a fine-grained token that lasts 90 days. Two steps are left:
-
-1. Under “Repository access”, choose “Only select repositories”, then this one. **Never “All repositories”.**
-2. See that the form shows these permissions, then press “Generate token”.
-
-| Permission      | Access         | What for                       |
-| --------------- | -------------- | ------------------------------ |
-| Contents        | Read and write | Pushing branches, and merging  |
-| Issues          | Read and write | Keeping track                  |
-| Pull requests   | Read and write | Opening and reviewing them     |
-| Commit statuses | Read and write | The sign-off by a second model |
-| Actions         | Read           | Seeing why a check failed      |
-
-Give it nothing else. Without **Workflows**, **Administration** and **Deployments**, no agent can change the checks, change the rules, or approve in your name. It cannot reach your other repositories either, which your own login could.
-
-This stops mistakes, not an agent that goes looking for your own login on the same computer. `AGENTS.md` forbids that, but only a second user on the Mac would rule it out.
-
-In Orca, add this folder as a project, and put the token under Project Settings → Secrets & environment:
-
-| Name       | required | Kind   |
-| ---------- | -------- | ------ |
-| `GH_TOKEN` | true     | Secret |
-
-Every terminal inside the project then uses it, yours too.
-
-## 4. Orca
+Add this folder as a project, then set these five:
 
 | Setting                                     | Set it to                 | Why                                                                                                         |
 | ------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -71,7 +43,7 @@ Orca asks once before it runs the set-up in `orca.yaml`. Say yes: it installs th
 
 If `env | grep ANTHROPIC` prints an address or a key, Claude Code uses that instead of your plan. Take it out of the shell that Orca starts.
 
-## 5. The first session
+## 4. The first session
 
 Start a new Claude session in this folder, with Opus 5.6 and effort high, and say:
 

@@ -1,5 +1,5 @@
-// Run by the owner, with his own login: node scripts/github/apply.ts        shows every step
-//                                       node scripts/github/apply.ts --go   does them. It can be run again at any time
+// Run by the owner, never by an agent: node scripts/github/apply.ts        shows every step
+//                                      node scripts/github/apply.ts --go   does them. It can be run again at any time
 import { execFileSync } from 'node:child_process'
 
 import { RULES, steps } from './rules.ts'
@@ -16,7 +16,7 @@ const repo = 'repos/{owner}/{repo}'
 const [owner, login] = gh(['user', '--jq', '.id, .login']).trim().split('\n')
 if (gh([repo, '--jq', '.permissions.admin']).trim() !== 'true') {
   console.error(
-    `${login} may not change the settings here. Is GH_TOKEN set? Run this outside Orca, with your own login`,
+    `${login} may not change the settings of this repository. Sign in as its owner: gh auth login`,
   )
   process.exit(1)
 }
