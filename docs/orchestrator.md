@@ -11,7 +11,7 @@ Start a new session for each evening. All you need is on GitHub and in `docs/`, 
 
    ```sh
    gh api "repos/{owner}/{repo}/issues?milestone=1&state=open&per_page=100" \
-     --jq '.[] | select(.issue_dependencies_summary.blocked_by == 0) | "#\(.number) \(.title) [\([.labels[].name] | join(", "))]"'
+     --jq '.[] | select(.issue_dependencies_summary.blocked_by == 0 and .sub_issues_summary.total == 0) | "#\(.number) \(.title) [\([.labels[].name] | join(", "))]"'
    ```
 
 3. Read the parts of `docs/` that tonight's issues name, not all of it.
