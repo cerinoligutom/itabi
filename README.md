@@ -2,7 +2,7 @@
 
 _Itabi_ is Filipino for “set it aside”. It is a money tracker for the iPhone and the web that knows what is really free to spend: what is in your accounts, less what is already spoken for.
 
-> **Experimental.** Nothing here is ready to use yet, and no outside review has looked at its security.
+> **Experimental.** Nothing here can be used yet, and no outside review has looked at its security.
 
 ## What it will do
 
