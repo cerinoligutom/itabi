@@ -1,0 +1,23 @@
+name: Something feels clunky
+description: It works, but it takes too long, gets in the way or is hard to understand
+labels: [clunky]
+body:
+  - type: textarea
+    id: doing
+    attributes:
+      label: What were you doing?
+    validations:
+      required: true
+  - type: textarea
+    id: felt
+    attributes:
+      label: What felt wrong?
+      description: A picture helps. Use made-up data, because everybody can see this
+    validations:
+      required: true
+  - type: textarea
+    id: instead
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: false

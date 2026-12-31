@@ -1,0 +1,8 @@
+{
+  "singleQuote": true,
+  "semi": false,
+  "printWidth": 100,
+  "sortImports": {},
+  "sortTailwindcss": {},
+  "ignorePatterns": ["docs/trials/**", "pnpm-lock.yaml", "LICENSE", "CHANGELOG.md"]
+}

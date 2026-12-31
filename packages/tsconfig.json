@@ -1,0 +1,7 @@
+{
+  // Only the language itself. No "types" and no "dom", so the core and the features cannot lean on Node or a browser
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "lib": ["es2024"], "types": [] },
+  "include": ["core", "features", "roles"],
+  "exclude": ["**/*.test.ts"]
+}

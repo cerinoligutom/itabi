@@ -1,0 +1,25 @@
+name: Something is wrong
+description: A number does not add up, an entry is missing, or the app stops
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everybody can see this, so please describe it with made-up names and amounts. Report a security problem in private instead, as SECURITY.md says.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can someone see it happen?
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version of the app, and of iOS or the browser
+    validations:
+      required: false

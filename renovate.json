@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "schedule:weekly",
+    ":semanticCommits",
+    ":semanticCommitScope(deps)"
+  ],
+  "minimumReleaseAge": "14 days",
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "weekly",
+      "automerge": true
+    },
+    {
+      "matchPackageNames": [
+        "/libsodium/",
+        "/sqlite/",
+        "better-auth",
+        "drizzle-orm",
+        "@casl/**",
+        "@ucast/**"
+      ],
+      "groupName": "by hand",
+      "automerge": false
+    },
+    {
+      "matchPackageNames": ["oxfmt"],
+      "groupName": "formatter",
+      "automerge": false
+    }
+  ]
+}

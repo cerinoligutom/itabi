@@ -1,0 +1,15 @@
+pre-commit:
+  jobs:
+    - name: format
+      run: pnpm oxfmt --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+    - name: lint
+      glob: '*.{ts,tsx,vue}'
+      run: pnpm oxlint --no-error-on-unmatched-pattern {staged_files}
+    - name: vue templates
+      glob: '*.vue'
+      run: pnpm eslint {staged_files}
+commit-msg:
+  jobs:
+    - name: message
+      run: pnpm commitlint --edit {1}

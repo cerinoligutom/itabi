@@ -1,0 +1,74 @@
+name: checks
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  # Two changes that are fine alone can break together, so main is checked again after each merge
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The title, which becomes the commit
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s' "$TITLE" | pnpm commitlint
+      - run: pnpm check
+  agreement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      - name: Has the author accepted the agreement?
+        if: github.event_name == 'pull_request'
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node scripts/agreement/check.ts
+  guarded:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      guarded: ${{ steps.look.outputs.guarded }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+      # The copy of the script on main decides, so a change cannot talk its way around it
+      - name: Does it touch a guarded folder?
+        id: look
+        env:
+          BASE: origin/${{ github.event.pull_request.base.ref }}
+        run: |
+          git worktree add --quiet --detach ../main "$BASE"
+          node ../main/scripts/guarded/check.ts "$BASE"
+  # Waits until the owner approves this very version, under “Review deployments”.
+  # Skipped counts as passed, so it is skipped only if the look above says so in as many words
+  owner:
+    needs: [checks, guarded]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      needs.checks.result == 'success' && needs.guarded.outputs.guarded != 'false'
+    runs-on: ubuntu-latest
+    environment: guarded
+    steps:
+      - run: echo "The owner has approved this version"

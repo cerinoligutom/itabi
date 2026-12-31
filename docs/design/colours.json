@@ -1,0 +1,132 @@
+{
+  "background": {
+    "light": "#F2F2F7",
+    "dark": "#000000",
+    "use": "behind everything"
+  },
+  "card": {
+    "light": "#FFFFFF",
+    "dark": "#1C1C1E",
+    "use": "a card on the background"
+  },
+  "text": {
+    "light": "#000000",
+    "dark": "#FFFFFF",
+    "use": "main text"
+  },
+  "textSoft": {
+    "light": "#67676F",
+    "dark": "#A3A3AD",
+    "use": "second line, labels"
+  },
+  "textFaint": {
+    "light": "#B0B0B8",
+    "dark": "#62626B",
+    "use": "arrows and hints, never words"
+  },
+  "line": {
+    "light": "#E6E6EB",
+    "dark": "#2F2F34",
+    "use": "between rows"
+  },
+  "lineStrong": {
+    "light": "#C4C4CC",
+    "dark": "#5A5A63",
+    "use": "borders and handles"
+  },
+  "fill": {
+    "light": "#E7E7EC",
+    "dark": "#2B2B30",
+    "use": "quiet buttons"
+  },
+  "pressed": {
+    "light": "rgba(0,0,0,.07)",
+    "dark": "rgba(255,255,255,.15)",
+    "use": "laid over what is being pressed"
+  },
+  "accent": {
+    "light": "#2F56FF",
+    "dark": "#3F63FF",
+    "use": "main buttons"
+  },
+  "link": {
+    "light": "#2F56FF",
+    "dark": "#A6B6FF",
+    "use": "text that can be tapped"
+  },
+  "accentSoft": {
+    "light": "#E8EDFF",
+    "dark": "#1A2452",
+    "use": "behind a link"
+  },
+  "stack1": {
+    "light": "#0B1650",
+    "dark": "#131E63",
+    "use": "the stack on Home, from the back"
+  },
+  "stack2": {
+    "light": "#152A8C",
+    "dark": "#1C33A0"
+  },
+  "stack3": {
+    "light": "#2140C4",
+    "dark": "#2846CF"
+  },
+  "stackFront": {
+    "light": "#2F56FF",
+    "dark": "#3A5FFF",
+    "use": "the front of the stack"
+  },
+  "good": {
+    "light": "#07693A",
+    "dark": "#3DD68C",
+    "use": "it worked"
+  },
+  "on": {
+    "light": "#30B566",
+    "dark": "#30B566",
+    "use": "a switch that is on"
+  },
+  "warning": {
+    "light": "#B53C0A",
+    "dark": "#FF9A5C",
+    "use": "needs a look"
+  },
+  "zero": {
+    "light": "#85858F",
+    "dark": "#76767F",
+    "use": "an amount that is nothing"
+  },
+  "glass": {
+    "light": "rgba(255,255,255,.8)",
+    "dark": "rgba(44,44,48,.82)",
+    "use": "the tab bar"
+  },
+  "shade": {
+    "light": "rgba(0,0,0,.14)",
+    "dark": "rgba(0,0,0,.5)",
+    "use": "shadows"
+  },
+  "sheet": {
+    "light": "#F2F2F7",
+    "dark": "#161618",
+    "use": "a page that slides up"
+  },
+  "toast": {
+    "light": "#1E1E22",
+    "dark": "#2C2C31",
+    "use": "the message after saving"
+  },
+  "keyboard": {
+    "light": "#D3D5DB",
+    "dark": "#1F1F22"
+  },
+  "key": {
+    "light": "#FFFFFF",
+    "dark": "#5E5E66"
+  },
+  "keySide": {
+    "light": "#B3B7C1",
+    "dark": "#3A3A40"
+  }
+}

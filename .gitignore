@@ -1,0 +1,11 @@
+node_modules
+.turbo
+.nuxt
+.output
+dist
+ios
+android
+.env*
+!.env.example
+*.local
+.DS_Store

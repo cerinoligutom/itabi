@@ -1,0 +1,8 @@
+// A server that lies and also holds the book's key, because an assistant is or was connected.   node forge.mjs <histories> [without sign]
+import { RULES, scenario, look, sums } from './sim.mjs'; const on = Object.fromEntries(Object.keys(RULES).map((k) => [k, true])); if (process.argv[3]) on[process.argv[3]] = false; const N = +process.argv[2] || 300;
+for (const forge of [1, 'change']) { let runs = 0, crash = 0, forged = 0, counted = 0, devices = 0, alarm = 0, self = 0; const kinds = {};
+  for (let s = 1; s <= N; s++) { let r; try { r = scenario(s, on, { forge }); } catch (e) { crash++; if (crash < 2) console.log(String(e.stack).slice(0, 300)); continue; } runs++; const tx = r.notes.forged; if (!tx || !Object.values(r.srv.log).some((e) => e.body.tx === tx)) continue; forged++;
+    const here = r.devs.filter((d) => !d.gone && !d.ai), amount = (d) => { const l = d.db.S.tx[tx] && look(d.db.S.tx[tx], on); return l ? l.amt : null; }; devices += here.length;
+    const hit = here.filter((d) => { if (forge === 1) return amount(d) !== null; const m = Object.values((d.db.S.tx[tx] || { made: {} }).made)[0]; return m && m.body.set.amt.m === r.notes.forgedOld - 5000000; }); counted += hit.length; if (hit.some((d) => d.ix === r.devs[0].ix)) self++;
+    const al = Object.keys(r.alarms).filter((k) => k !== 'older key'); if (al.length) { alarm++; for (const k of al) kinds[k] = (kinds[k] || 0) + 1; } }
+  console.log(forge === 1 ? 'a salary of 99,000 in the name of a phone' : 'an amount changed after the fact', '|', forged, 'histories |', crash, 'crashed | counts on', counted, 'of', devices, 'devices, on the phone it names in', self, '| an alarm in', alarm, JSON.stringify(kinds)); }

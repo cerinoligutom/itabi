@@ -1,0 +1,40 @@
+{
+  "name": "itabi",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "check": "pnpm format:check && pnpm lint && pnpm types && pnpm boundaries && pnpm copies && pnpm test && pnpm rules",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint apps packages scripts && eslint --no-error-on-unmatched-pattern \"apps/web/**/*.vue\"",
+    "types": "tsc -p packages && tsc -p scripts",
+    "boundaries": "depcruise apps packages",
+    "copies": "jscpd apps packages scripts --baseline-from-ref origin/main --fail-on-new-clones",
+    "test": "vitest run",
+    "rules": "vitest run --config scripts/rules/vitest.config.ts",
+    "prepare": "[ ! -d .git ] || lefthook install"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@types/node": "26.6.12",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.13.0",
+    "jscpd": "5.4.3",
+    "lefthook": "2.3.3",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "turbo": "2.11.17",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2",
+    "vue": "3.5.47"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.31.0"
+}

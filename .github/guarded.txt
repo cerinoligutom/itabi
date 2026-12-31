@@ -1,0 +1,43 @@
+# A change to any of these waits for the owner's approval on GitHub. One path per line, and a folder counts with all that is in it.
+# AGENTS.md names the same folders, and a test keeps the two in step. The commands in package.json count as well.
+
+# A mistake here loses someone's data or shows it to others
+packages/core
+packages/parts/encryption
+packages/parts/storage
+packages/parts/sync
+packages/roles
+packages/server/list
+packages/server/sign-in
+
+# What the rules are
+**/AGENTS.md
+docs/architecture.md
+docs/assistants.md
+docs/decisions
+docs/how-we-work.md
+docs/orchestrator.md
+docs/setting-up.md
+docs/sync-rules.md
+docs/telemetry.md
+AGREEMENT.md
+LICENSE
+
+# What checks them, and what runs on somebody's machine
+.claude
+.dependency-cruiser.cjs
+.github
+.jscpd.json
+.mwgrc
+.oxfmtrc.json
+.oxlintrc.json
+commitlint.config.mjs
+eslint.config.mjs
+lefthook.yml
+orca.yaml
+packages/tsconfig.json
+pnpm-workspace.yaml
+renovate.json
+scripts
+tsconfig.base.json
+vitest.config.ts
