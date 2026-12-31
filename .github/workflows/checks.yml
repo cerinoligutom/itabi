@@ -70,5 +70,13 @@ jobs:
       needs.checks.result == 'success' && needs.guarded.outputs.guarded != 'false'
     runs-on: ubuntu-latest
     environment: guarded
+    permissions:
+      actions: read
     steps:
-      - run: echo "The owner has approved this version"
+      # GitHub makes a missing environment by itself, and then nobody is asked. So the approval has to be there in his name
+      - name: Did the owner approve this version?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh api "$RUN/approvals" --jq '.[] | select(.state == "approved") | .user.login' | grep -qixF "$OWNER"
