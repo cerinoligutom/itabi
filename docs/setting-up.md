@@ -32,7 +32,10 @@ This protects `main`, and makes a change in a guarded folder wait for your appro
 
 ## 3. A token for the agents
 
-On GitHub, under Settings → Developer settings → Fine-grained tokens, make one for **only this repository**:
+[This link](https://github.com/settings/personal-access-tokens/new?name=Itabi%20agents&description=Coding%20agents%2C%20for%20the%20repository%20itabi%20only&target_name=cerinoligutom&expires_in=90&contents=write&issues=write&pull_requests=write&statuses=write&actions=read) fills in GitHub's form for a fine-grained token that lasts 90 days. Two steps are left:
+
+1. Under “Repository access”, choose “Only select repositories”, then this one. **Never “All repositories”.**
+2. See that the form shows these permissions, then press “Generate token”.
 
 | Permission      | Access         | What for                       |
 | --------------- | -------------- | ------------------------------ |
