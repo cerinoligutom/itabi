@@ -60,8 +60,8 @@ for (const { what, method, path, body } of steps(
       if (path.startsWith('/actions/policies')) break
       if (path.startsWith('/environments/') || path.startsWith('/rulesets')) {
         console.error(
-          'The policy is active. If the old rules still ask for checks, agreement and owner, ' +
-            'new commits cannot merge. Fix the refused step and run again. See docs/setting-up.md.',
+          'The policy is active, but not every rule is set. Merge nothing, fix the refused step ' +
+            'and run again. See docs/setting-up.md.',
         )
         break
       }

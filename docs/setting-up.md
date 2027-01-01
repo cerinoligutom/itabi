@@ -17,20 +17,21 @@ Git writes your address into every commit, for everybody to read. To keep it out
 
 ## 2. GitHub's rules, once
 
-Only the owner runs these commands. First close the trial pull requests without merging them. Once `from-main.yml` is on `main`, pause merges. “Checks from main” may show in red until the policy is active. Find waiting runs with `gh run list --status waiting`, cancel each old one with `gh run cancel ID`, then run both commands from the latest `main`.
+Only the owner runs these commands, from the latest `main`.
 
 ```sh
 node scripts/github/apply.ts         # shows every step, changes nothing
 node scripts/github/apply.ts --go    # does it
 ```
 
-Check that “Workflows come from main” is active under Settings → Actions → Policies and that Settings → Rules requires `main / checks`, `main / agreement`, `main / owner` and `second-model`. Give every open pull request a new commit before merging again. Old results survive the switch. Wait for fresh checks, sign-off and any approval.
+Check that “Workflows come from main” is active under Settings → Actions → Policies and that Settings → Rules requires `main / checks`, `main / agreement`, `main / owner` and `second-model`.
 
-The old rules need `checks.yml` until the switch. The new policy blocks its runs, which may show in red. Remove it in the next pull request once the new checks have worked on GitHub.
+Nothing merges while a rule is missing or weaker, except the one reviewed pull request that the way back or the repair needs. Before you take a rule away, turn auto-merge off where it waits (`gh pr merge NUMBER --disable-auto`) and cancel the waiting runs of other pull requests (`gh run list --status waiting`, `gh run cancel ID`). Once the rules are whole, also after the first run of the script, every pull request that was open under weaker ones needs a new commit, and fresh checks, sign-off and any approval, before it merges. Old results stay on a commit and would still count.
 
-- **If the script stops halfway,** the policy can already block the checks the old rules still require. No new commit can merge then. Fix the refused step and run the script again.
-- **To go back** while `checks.yml` is still there, keep merges paused. Under Settings → Rules, require `checks`, `agreement` and `owner` from GitHub Actions, plus `second-model`, as before. Remove “Workflows come from main” under Settings → Actions → Policies. Check a fresh commit before resuming.
-- **If `from-main.yml` itself breaks,** its repair is judged by the broken copy on `main`. Only the owner can suspend the affected rule under Settings → Rules for that one reviewed repair. Run the script again straight away and check a fresh commit.
+- **If the script stops halfway,** fix the refused step and run it again.
+- **To go back** to checks that a pull request brings along, go to Settings → Rules and require `checks`, `agreement` and `owner` from GitHub Actions instead of the three `main / …`. Keep `second-model`. Remove “Workflows come from main” under Settings → Actions → Policies. Then open the one pull request of the way back. It brings back `.github/workflows/checks.yml` with `git checkout COMMIT^ -- .github/workflows/checks.yml`, where `git log --diff-filter=D -- .github/workflows/checks.yml` names the `COMMIT`. In `scripts/rules/workflow.test.ts`, it adds that file to the expected list of workflows, between the two there, and changes no other test. Run `pnpm format` before you commit. Merge it once it has passed its own checks, is signed off and you have approved it.
+- **To go forth again,** run the script. Then take `checks.yml` and its line in that list out in the next pull request, or its refused runs show in red. Until the script has run, any pull request can bring checks that pass by themselves. If `from-main.yml` is what broke, repair it before that pull request.
+- **If `from-main.yml` itself breaks,** its repair is judged by the broken copy on `main`. Only the owner can suspend the affected rule under Settings → Rules for that one reviewed repair. Merge it, and run the script again straight away.
 - **[Renovate](https://github.com/apps/renovate)** brings new versions of packages. Install it for this repository only. It can wait until the app has some.
 
 ## 3. Orca
