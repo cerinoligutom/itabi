@@ -2,14 +2,24 @@
 //                                      node scripts/github/apply.ts --go   does them. It can be run again at any time
 import { execFileSync } from 'node:child_process'
 
-import { RULES, steps } from './rules.ts'
+import { POLICY, RULES, steps } from './rules.ts'
 
 const gh = (args: string[], body?: unknown) =>
-  execFileSync('gh', ['api', ...args, ...(body === undefined ? [] : ['--input', '-'])], {
-    encoding: 'utf8',
-    input: body === undefined ? undefined : JSON.stringify(body),
-    stdio: [body === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-  })
+  execFileSync(
+    'gh',
+    [
+      'api',
+      '-H',
+      'X-GitHub-Api-Version: 2026-03-10',
+      ...args,
+      ...(body === undefined ? [] : ['--input', '-']),
+    ],
+    {
+      encoding: 'utf8',
+      input: body === undefined ? undefined : JSON.stringify(body),
+      stdio: [body === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    },
+  )
 
 const go = process.argv.includes('--go')
 const repo = 'repos/{owner}/{repo}'
@@ -26,10 +36,18 @@ const found = gh([
   `.[] | select(.name == "${RULES.name}") | .id`,
 ]).trim()
 
+const policy = gh([
+  `${repo}/actions/policies?has_parents=false&per_page=50`,
+  '--paginate',
+  '--jq',
+  `.policies[] | select(.name == "${POLICY.name}") | .id`,
+]).trim()
+
 let refused = 0
 for (const { what, method, path, body } of steps(
   Number(owner),
   found ? Number(found) : undefined,
+  policy ? Number(policy) : undefined,
 )) {
   if (go) {
     try {
@@ -39,6 +57,8 @@ for (const { what, method, path, body } of steps(
       console.log(
         `REFUSED  ${what}\n         ${String((error as { stderr?: string }).stderr).trim()}`,
       )
+      // Never install the new required checks without the event policy and both environments.
+      if (path.startsWith('/actions/policies') || path.startsWith('/environments/')) break
       continue
     }
   }

@@ -15,6 +15,17 @@ export const SETTINGS = {
 // The number of GitHub Actions. With it, nobody can report these checks by hand
 const ACTIONS = 15368
 
+// An app ID identifies Actions, not the workflow. Only allow the event that
+// reads the workflow from main, across all paths, including newly added ones.
+export const POLICY = {
+  name: 'Workflows come from main',
+  enforcement: 'active',
+  conditions: { workflow_path: { include: ['~ALL'], exclude: [] } },
+  rules: [
+    { type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } },
+  ],
+}
+
 export const RULES = {
   name: 'main',
   target: 'branch',
@@ -41,9 +52,9 @@ export const RULES = {
       parameters: {
         strict_required_status_checks_policy: false,
         required_status_checks: [
-          { context: 'checks', integration_id: ACTIONS },
-          { context: 'agreement', integration_id: ACTIONS },
-          { context: 'owner', integration_id: ACTIONS },
+          { context: 'main / checks', integration_id: ACTIONS },
+          { context: 'main / agreement', integration_id: ACTIONS },
+          { context: 'main / owner', integration_id: ACTIONS },
           { context: 'second-model' },
         ],
       },
@@ -54,7 +65,13 @@ export const RULES = {
 export type Step = { what: string; method: 'PUT' | 'PATCH' | 'POST'; path: string; body?: unknown }
 
 /** Every step, in order. `ruleset` is the number of the rules that are there already, if there are any */
-export const steps = (owner: number, ruleset: number | undefined): Step[] => [
+export const steps = (owner: number, ruleset: number | undefined, policy?: number): Step[] => [
+  {
+    what: 'Only workflows from main may run, even on a branch in this repository',
+    method: policy === undefined ? 'POST' : 'PUT',
+    path: policy === undefined ? '/actions/policies' : `/actions/policies/${policy}`,
+    body: POLICY,
+  },
   {
     what: 'Changes come in as one commit, named after the pull request, and their branch is tidied up',
     method: 'PATCH',
@@ -72,7 +89,7 @@ export const steps = (owner: number, ruleset: number | undefined): Step[] => [
     path: '/vulnerability-alerts',
   },
   {
-    what: 'GitHub’s own machines may only read the repository',
+    what: 'Workflows start with read access only',
     method: 'PUT',
     path: '/actions/permissions/workflow',
     body: { default_workflow_permissions: 'read', can_approve_pull_request_reviews: false },
@@ -82,6 +99,12 @@ export const steps = (owner: number, ruleset: number | undefined): Step[] => [
     method: 'PUT',
     path: '/actions/permissions/fork-pr-contributor-approval',
     body: { approval_policy: 'all_external_contributors' },
+  },
+  {
+    what: 'Before running code from a fork, ask you separately for permission to run it',
+    method: 'PUT',
+    path: '/environments/fork',
+    body: { prevent_self_review: false, reviewers: [{ type: 'User', id: owner }] },
   },
   {
     what: 'A change in a guarded folder waits for your approval',
