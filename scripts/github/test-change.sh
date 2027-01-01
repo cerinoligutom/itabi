@@ -2,10 +2,10 @@
 cd "$HOME"
 npm install --prefix tools --ignore-scripts "$MANAGER"
 export PATH="$HOME/tools/node_modules/.bin:$PATH"
-git init -q change
+# Clone so Git learns the repository's object format before fetching by commit.
+git clone --no-checkout --single-branch --branch main --no-tags "$REPO" change
 cd change
-git remote add origin "$REPO"
-git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' "$MERGE"
+git fetch --no-tags origin "$MERGE"
 git checkout --detach "$MERGE"
 pnpm install --frozen-lockfile
 if [ "$EVENT" != closed ]; then
