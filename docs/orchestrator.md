@@ -33,19 +33,18 @@ If two pull requests wait for the owner, finish what is open instead of starting
 
 The owner has named these models. Pass them on for every worker:
 
-| Worker            | Options                                                    |
-| ----------------- | ---------------------------------------------------------- |
-| Claude Sonnet 5.6 | `--agent claude --model claude-sonnet-5-6 --effort medium` |
-| Claude Opus 5.6   | `--agent claude --model claude-opus-5-6 --effort high`     |
-| GPT-6.3 Astra     | `--agent codex --model gpt-6.3-astra --effort high`        |
-| DeepSeek Flash    | `--agent dsh --model deepseek-flash --effort high`         |
+| Worker          | Options                                                |
+| --------------- | ------------------------------------------------------ |
+| Claude Opus 5.6 | `--agent claude --model claude-opus-5-6 --effort high` |
+| GPT-6.3 Astra   | `--agent codex --model gpt-6.3-astra --effort high`    |
+| DeepSeek Flash  | `--agent dsh --model deepseek-flash --effort high`     |
 
 The issue says which effort. Write what the worker is told into a file outside the repository, then start it:
 
 ```sh
 orca orchestration worker-start --environment local --task-title "#12 Money, currencies, dates and IDs" \
   --spec-file /tmp/12.md --worktree new-child --name 12-money --setup run \
-  --agent claude --model claude-sonnet-5-6 --effort high
+  --agent claude --model claude-opus-5-6 --effort high
 ```
 
 What a builder is told, and nothing that the issue already says:

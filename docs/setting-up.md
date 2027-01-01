@@ -54,4 +54,4 @@ If `env | grep ANTHROPIC` prints an address or a key, Claude Code uses that inst
 
 Start a new Claude session in this folder, with Opus 5.6 and effort high, and say:
 
-> You are the orchestrator of this repository. Read AGENTS.md, docs/how-we-work.md and docs/orchestrator.md, and run `orca skills get orchestration`. I name the models here, so pass them on to every worker: claude-sonnet-5-6, claude-opus-5-6, gpt-6.3-astra and deepseek-flash, with the effort that each issue gives. Work with one builder at a time. Before you hand out the first issue, tell me in at most five lines what you will do, who does it, and what you need from me. Then wait for my yes.
+> You are the orchestrator of this repository. Read AGENTS.md, docs/how-we-work.md and docs/orchestrator.md, and run `orca skills get orchestration`. I name the models here, so pass them on to every worker: claude-opus-5-6, gpt-6.3-astra and deepseek-flash, with the effort that each issue gives. Work with one builder at a time. Before you hand out the first issue, tell me in at most five lines what you will do, who does it, and what you need from me. Then wait for my yes.
