@@ -1,4 +1,5 @@
 // The way into the core
+export { checkBook, type Checked } from './book.ts'
 export { day, type Day } from './day.ts'
 export { readEntry, writeEntry, type Reading } from './entry.ts'
 export { bookId, deviceId, entryId } from './id.ts'

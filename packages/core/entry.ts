@@ -3,7 +3,7 @@ import type { z } from 'zod'
 import { canonical, fits, isRecord } from './json.ts'
 import { frame, KINDS, namesIn, written } from './kinds.ts'
 import type { Entry, Kinds, Written } from './kinds.ts'
-import { LINES, type Line } from './shapes.ts'
+import { firstLine, type Line } from './shapes.ts'
 
 /** What a text turned out to be. Whatever that is, the text is kept as it came */
 export type Reading<Features extends Kinds = {}> = {
@@ -25,13 +25,15 @@ export type Reading<Features extends Kinds = {}> = {
   | { readonly state: 'unknown' }
 )
 
-// What a value holds as its description has it, or the first line of the table that it breaks
-const check = <Held>(as: z.ZodType<Held>, value: unknown): { line: Line } | { held: Held } => {
+/** What a value holds as its description has it, or the first line of the table that it breaks */
+export const check = <Held>(
+  as: z.ZodType<Held>,
+  value: unknown,
+): { line: Line } | { held: Held } => {
   // A part that is missing or holds something else has no message of its own
   const result = as.safeParse(value, { error: () => 'part' })
   if (result.success) return { held: result.data }
-  const found = result.error.issues.map(({ message }) => message)
-  return { line: LINES.find((line) => found.includes(line)) ?? 'part' }
+  return { line: firstLine(result.error.issues.map(({ message }) => message)) ?? 'part' }
 }
 
 // Whether null stands anywhere but right inside `set`. It makes no copy, because one can lose the name `__proto__`
@@ -52,7 +54,7 @@ const isWrittenRight = (value: unknown, text: string): boolean => {
 }
 
 /**
- * Reads one text by itself. Whether it fits the rest of the book is not checked here. `features` holds the
+ * Reads one text by itself. Whether it fits the rest of the book is for checkBook() to say. `features` holds the
  * kinds of all features. An app that leaves one out would keep its entries in silence, so there is no default.
  */
 export const readEntry = <Features extends Kinds>(

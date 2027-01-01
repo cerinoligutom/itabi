@@ -8,7 +8,7 @@ import { readEntry, writeEntry, type Reading } from './entry.ts'
 import { bookId, deviceId, entryId } from './id.ts'
 import { canonical } from './json.ts'
 import { roleIn, type Entry } from './kinds.ts'
-import { entry as anId, oneOf } from './shapes.ts'
+import { entry as anId, kind, oneOf } from './shapes.ts'
 import { TEN } from './testing/ten.ts'
 
 type Parts = Record<string, unknown>
@@ -521,7 +521,9 @@ describe('a correction of the book itself', () => {
 })
 
 describe('the kinds of features', () => {
-  const features = { 'made/up': z.object({ of: anId, way: oneOf('up', 'down').optional() }) }
+  const features = {
+    'made/up': kind(z.object({ of: anId, way: oneOf('up', 'down').optional() }), ['way']),
+  }
   test('are read and written like the others', () => {
     const entry = whole('made/up', { of: A, way: 'up' }) as Entry<typeof features>
     const text = writeEntry(entry, features)
