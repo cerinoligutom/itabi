@@ -18,7 +18,7 @@ The decision and its reasons take about five minutes to read. Its costs and what
 8. **The signature covers the text, the entry’s ID, its book and the ID of the person’s signing key.** The writer signs, except that the person’s key signs device records. The book’s key locks text and signature together. Outside are a label tied to the lock and a signed note of what the sender had seen.
 9. **Every app can lock out a phone,** even one too old to read every entry. What waits for permission has no effect. An answer in the book settles it on every device.
 10. **The password goes through Argon2id with 256 MiB and 3 passes.** The app refuses anything below 64 MiB and 3 passes, whatever a server says.
-11. **An entry is filled up to a multiple of 512 bytes before it is locked.** Eight examples below take one block each, two take two: the transfer with a fee, and the count that lists two purchases. An expense with a long note does too. So the server can sometimes guess from the size what an entry may be, but never read it.
+11. **An entry is filled up to a multiple of 512 bytes before it is locked.** Eight examples below take one block each, two take two: the transfer with a fee, and the count that lists the expense and the transfer. An entry with a long note can take two or more as well. So the server can sometimes guess from the size what an entry may be, but never read it.
 
 The owner decided seven of these points, which the documents had left open, [on the issue](https://github.com/cerinoligutom/itabi/issues/10#issuecomment-8275081385): the two times, the first balance, the fee, the type, the currency, the settings of Argon2id and the limits.
 
