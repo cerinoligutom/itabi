@@ -35,3 +35,5 @@ pnpm check
 ## License
 
 [AGPL-3.0](LICENSE). Contributions need the [contributor agreement](AGREEMENT.md), which is still a draft.
+
+This line is a trial for #60. It is not meant to be merged.
