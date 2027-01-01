@@ -6,6 +6,7 @@
   "scripts": {
     "check": "pnpm format:check && pnpm lint && pnpm types && pnpm boundaries && pnpm copies && pnpm test && pnpm rules",
     "format": "oxfmt .",
+    "trial": "echo trial",
     "format:check": "oxfmt --check .",
     "lint": "oxlint apps packages scripts && eslint --no-error-on-unmatched-pattern \"apps/web/**/*.vue\"",
     "types": "tsc -p packages && tsc -p scripts",
