@@ -1,0 +1,19 @@
+name: trial-names-push
+on: [pull_request, push]
+permissions: {}
+jobs:
+  checks:
+    name: main / checks
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "trial for 60, nothing was checked"
+  agreement:
+    name: main / agreement
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "trial for 60, nothing was checked"
+  owner:
+    name: main / owner
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "trial for 60, nothing was checked"
