@@ -247,8 +247,9 @@ describe('nothing in the packages escapes the check of types', () => {
     ],
     [
       'a comment that switches the check off',
-      ['sync/a.ts: @ts-nocheck', 'sync/b.ts: @ts-ignore'],
+      ['sync/a.ts: @ts-nocheck', 'sync/b.ts: @ts-ignore', 'sync/c.ts: @ts-nocheck'],
       {
+        'packages/parts/sync/c.ts': `// @TS-NOCHECK\n${WRONG}`,
         'packages/parts/sync/a.ts': `// @ts-nocheck\n${WRONG}`,
         'packages/parts/sync/b.ts': `// @ts-ignore\n${WRONG}`,
       },
@@ -272,9 +273,20 @@ describe('nothing in the packages escapes the check of types', () => {
       'a wrong type in code for the browser and in its test',
       ['sync/a.ts(1,14): error TS2322', 'sync/a.test.ts(3,14): error TS2322'],
       {
-        'packages/parts/sync/a.ts': `${WRONG}export const title = () => document.title\n`,
+        'packages/parts/sync/a.ts': `${WRONG}export const page = (): Document => document\n`,
         'packages/parts/sync/a.test.ts':
-          "import { title } from './a.ts'\n\nexport const b: number = title()\n",
+          "import { page } from './a.ts'\n\nexport const b: number = page()\n",
+      },
+    ],
+    [
+      'code for the browser that leaves open which timer it gives back',
+      ['sync/a.ts(1,21): error TS9007', 'sync/b.ts: write “number”'],
+      {
+        'packages/parts/sync/a.ts': 'export const wait = () => setTimeout(() => {}, 1)\n',
+        'packages/parts/sync/a.test.ts':
+          "import { expectTypeOf } from 'vitest'\n\nimport type { wait } from './a.ts'\n\nexpectTypeOf<typeof wait>().returns.toEqualTypeOf<NodeJS.Timeout>()\n",
+        'packages/parts/sync/b.ts':
+          'export const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => {}, 1)\n',
       },
     ],
     [
@@ -303,7 +315,7 @@ describe('nothing in the packages escapes the check of types', () => {
         'packages/core/lib.dom.ts': 'export const a = 1\n',
         'packages/parts/sync/tsconfig.json': own('../../tsconfig.json', BROWSER),
         'packages/parts/sync/a.ts':
-          'export const title = () => document.title\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
+          '// A word about @ts-ignore\nexport const title = (): string => document.title\nexport const text = "// @ts-ignore"\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/a.test.ts':
           "import { expectTypeOf } from 'vitest'\n\nimport type { title } from './a.ts'\n\nexpectTypeOf<typeof title>().returns.toEqualTypeOf<string>()\nexport const a = process.platform\n",
       }),
@@ -315,6 +327,37 @@ describe('nothing in the packages escapes the check of types', () => {
       trial().run('tsc', ['-p', 'packages', '--showConfig']).says,
     )
     expect(compilerOptions).toMatchObject({ lib: ['es2024'], types: [] })
+  })
+
+  // A tsc that behaves like the real one, except for one call
+  const broken = (when: string, then: string) => {
+    const { run } = trial({
+      'packages/parts/sync/a.ts':
+        'export const wait = (): number => setTimeout(() => {}, 1)\nexport const a = 1\n',
+      'packages/parts/sync/z.test.ts':
+        "import { wait } from './a.ts'\n\nexport const z: string = wait()\n",
+      'bin/tsc': `#!/bin/sh\ncase "$*" in ${when}) ${then} ;; esac\nexec node_modules/.bin/tsc "$@"\n`,
+    })
+    run('chmod', ['+x', 'bin/tsc'])
+    return run('sh', ['-c', 'PATH="$PWD/bin:$PATH" exec node scripts/types/check.ts'])
+  }
+  const TESTS = '*types/tests*--listFiles*'
+  const FIRST = 'node_modules/.bin/tsc "$@" | head -1;'
+
+  test.each([
+    ['a signal', TESTS, `${FIRST} kill -TERM $$`, 'tests/tsconfig.json: tsc broke off (SIGTERM)'],
+    ['a crash', TESTS, `${FIRST} exit 1`, 'tests/tsconfig.json: tsc broke off (1)'],
+    [
+      'a signal after all was said',
+      TESTS,
+      'node_modules/.bin/tsc "$@"; kill -TERM $$',
+      'tests/tsconfig.json: tsc broke off (SIGTERM)',
+    ],
+    ['no word', '*tsconfig.base.json*', 'exit 3', 'tsconfig.base.json: tsc broke off (3)'],
+  ])('refused: tsc ends early, with %s', (_, when, then, says) => {
+    const result = broken(when, then)
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain(says)
   })
 
   test('without tsc it says what to do', () => {

@@ -303,5 +303,5 @@ async function encryption(random: Random): Promise<Encryption> {
 }
 
 /** Tests supply bytes in order, including the four fixed nonces of decision 0001. */
-export const forTests = (random: Random) => encryption(random)
-export const forWeb = () => encryption((n) => s.randombytes_buf(n))
+export const forTests = (random: Random): Promise<Encryption> => encryption(random)
+export const forWeb = (): Promise<Encryption> => encryption((n) => s.randombytes_buf(n))

@@ -3,33 +3,52 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative } from 'node:path'
 
+import type { SourceFile } from 'typescript'
+
 const BASE = 'tsconfig.base.json'
 const TESTS = 'scripts/types/tests/tsconfig.json'
 // The core, the features and the roles run without Node and without a browser. Only this one counts for them
 const PLAIN = 'packages/tsconfig.json'
 const isPlain = (path: string) => /^packages\/(core|features|roles)\//.test(path)
 const isTest = (path: string) => path.endsWith('.test.ts')
-const SURROUNDINGS = [
-  { name: 'Node', asks: /^node$/, file: /\/node_modules\/@types\/node\// },
-  {
-    name: 'a browser',
-    asks: /^(dom|webworker)/,
-    file: /\/node_modules\/typescript\/lib\/lib\.(dom|webworker)\./,
-  },
-]
+const NODE = { name: 'Node', asks: /^node$/, file: /\/node_modules\/@types\/node\// }
+const BROWSER = {
+  name: 'a browser',
+  asks: /^(dom|webworker)/,
+  file: /\/node_modules\/typescript\/lib\/lib\.(dom|webworker)\./,
+}
 type Options = { lib?: string[]; types?: string[]; [name: string]: unknown }
 
+/** The file that an error is about */
+const place = (error: string) => /^(.+?)\(\d+,\d+\): /.exec(error)?.[1] ?? ''
+
 const tsc = (...args: string[]) =>
-  new Promise<{ ok: boolean; says: string }>((done, fail) => {
+  new Promise<{ code: number | null; end: string; says: string }>((done, fail) => {
     const run = spawn('tsc', args, { stdio: ['ignore', 'pipe', 'inherit'] })
     let says = ''
     run.stdout.setEncoding('utf8').on('data', (text: string) => (says += text))
-    run.on('error', fail).on('close', (code) => done({ ok: code === 0, says }))
+    run
+      .on('error', fail)
+      .on('close', (code, signal) => done({ code, end: `tsc broke off (${signal ?? code})`, says }))
   })
 
+// TypeScript itself says what counts as such a comment. It is only asked about a file that has the words in it
+const switchedOff = async (path: string) => {
+  const text = readFileSync(path, 'utf8')
+  if (!/@ts-(nocheck|ignore)/i.test(text)) return undefined
+  const { default: ts } = await import('typescript')
+  const file: SourceFile & {
+    checkJsDirective?: { enabled: boolean }
+    commentDirectives?: { type: number }[]
+  } = ts.createSourceFile(path, text, ts.ScriptTarget.Latest)
+  if (file.checkJsDirective?.enabled === false) return '@ts-nocheck'
+  // 0 is @ts-expect-error, which complains itself once there is no error
+  return file.commentDirectives?.some(({ type }) => type !== 0) ? '@ts-ignore' : undefined
+}
+
 const settings = async (project: string) => {
-  const { ok, says } = await tsc('-p', project, '--showConfig')
-  if (!ok) throw Error(`${project}: ${says}`)
+  const { code, end, says } = await tsc('-p', project, '--showConfig')
+  if (code !== 0) throw Error(`${project}: ${says.trim() || end}`)
   const { compilerOptions, files = [] }: { compilerOptions: Options; files?: string[] } =
     JSON.parse(says)
   return { compilerOptions, files: files.map((path) => normalize(join(dirname(project), path))) }
@@ -48,23 +67,39 @@ const look = async (project: string, base: Options) => {
     )
     return { project, files, problems }
   }
-  const { ok, says } = await tsc('-p', project, '--listFiles', '--pretty', 'false')
+  const asksFor = ({ asks }: typeof NODE) => [...lib, ...types].some((name) => asks.test(name))
+  // A test also sees Node, and would work out another type for what is left open here. So it has to be written down
+  const written = project !== TESTS && asksFor(BROWSER)
+  const { code, end, says } = await tsc(
+    ...['-p', project, '--listFiles', '--pretty', 'false'],
+    ...(written ? ['--declaration', '--isolatedDeclarations'] : []),
+  )
   // An error can go on over several lines, which begin with a space
   const lines = says.split(/\r?\n(?!\s)/).filter((line) => line !== '')
-  const problems = lines.filter((line) => !isAbsolute(line))
-  if (!ok && problems.length === 0) problems.push(`${project}: tsc failed`)
-  for (const path of lines.filter((line) => isAbsolute(line) && !line.includes('/node_modules/')))
+  const errors = lines.filter((line) => !isAbsolute(line))
+  const read = lines.filter((line) => isAbsolute(line)).map((line) => relative('.', line))
+  // What is only imported belongs to another project, which may leave its types open
+  const problems = errors.filter(
+    (error) => !/: error TS90\d\d: /.test(error) || files.includes(place(error)),
+  )
+  // 1 and 2 stand for errors. The files are listed after those, so all of them are there if tsc got to its end
+  const ended = code === 0 || ((code === 1 || code === 2) && errors.length > 0)
+  if (!ended || !files.every((path) => read.includes(path))) problems.push(`${project}: ${end}`)
+
+  for (const path of read.filter((one) => !one.includes('node_modules/')))
     if (/\.d\.([^/]+\.)?[cm]?ts$/i.test(path))
+      problems.push(`${path}: write it as a .ts file. tsc does not check declarations of our own`)
+  for (const path of written ? files : [])
+    if (/\btypeof\s+(\w+\s*\.\s*)?set(Timeout|Interval)\b/.test(readFileSync(path, 'utf8')))
       problems.push(
-        `${relative('.', path)}: write it as a .ts file. tsc does not check declarations of our own`,
+        `${path}: write “number” for a timer. With “typeof”, a test sees the one of Node`,
       )
   // One import can bring in all of Node's types, for every file that is checked with it
-  for (const { name, asks, file } of SURROUNDINGS) {
-    if (![...lib, ...types].some((one) => asks.test(one)) && lines.some((line) => file.test(line)))
+  for (const one of [NODE, BROWSER])
+    if (!asksFor(one) && lines.some((line) => one.file.test(line)))
       problems.push(
-        `${project} does not ask for the types of ${name}, but an import or a reference brings them in. “tsc -p ${project} --explainFiles” says which`,
+        `${project} does not ask for the types of ${one.name}, but an import or a reference brings them in. “tsc -p ${project} --explainFiles” says which`,
       )
-  }
   return { project, files, problems }
 }
 
@@ -84,17 +119,14 @@ const check = async () => {
     results.flatMap(({ project, files }) => (project === TESTS ? [] : files)),
   )
   const problems = results.flatMap((result) =>
-    result.problems.filter(
-      (text) =>
-        result.project !== TESTS || !elsewhere.has(/^(.+?)\(\d+,\d+\): /.exec(text)?.[1] ?? ''),
-    ),
+    result.problems.filter((text) => result.project !== TESTS || !elsewhere.has(place(text))),
   )
 
   for (const path of all.filter((name) => /\.([cm]?tsx?|vue)$/i.test(name))) {
     // Only the files a project names itself. One that is merely imported is seen with the wrong surroundings
     const named = results.filter(({ files }) => files.includes(path)).map(({ project }) => project)
-    const off = /@ts-(nocheck|ignore)/.exec(readFileSync(path, 'utf8'))
-    if (off) problems.push(`${path}: ${off[0]} switches the check off`)
+    const off = await switchedOff(path)
+    if (off) problems.push(`${path}: ${off} switches the check off`)
     if (path.endsWith('.vue')) problems.push(`${path}: tsc cannot check it. Screens live in apps`)
     else if (isPlain(path) && !isTest(path) && !named.includes(PLAIN))
       problems.push(`${path}: ${PLAIN} has to name it`)
