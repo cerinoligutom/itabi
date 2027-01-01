@@ -13,14 +13,17 @@ export type Checked<Features extends Kinds = {}> =
   | Exclude<Reading<Features>, { state: 'right' }>
   /** A name that leads nowhere is left out of `entry`, or is null in the `set` of a correction */
   | (Omit<Right<Features>, 'state'> & { readonly state: 'counts' })
+  /** Of a feature that was switched off. It never counts, and the app says and asks nothing about it */
+  | (Pick<Reading, 'text' | 'raw' | 'written'> & { readonly state: 'stopped' })
 
-const LOGS: readonly unknown[] = ['expense', 'income', 'transfer']
-/** These may name something later, because a lost phone can claim any time */
-const ANY_TIME: readonly unknown[] = ['wait', 'yes', 'no', 'skip']
+export const LOGS: readonly unknown[] = ['expense', 'income', 'transfer']
+/** They settle who may write. These may name something later, because a lost phone can claim any time */
+export const ANY_TIME: readonly unknown[] = ['wait', 'yes', 'no', 'skip']
 
 const isOfCore = (called: string) => Object.hasOwn(KINDS, called)
 
-const order = (a: Written, one: EntryId, b: Written, other: EntryId): number =>
+/** Which of two entries is later. None are equal, because no two have one ID */
+export const order = (a: Written, one: EntryId, b: Written, other: EntryId): number =>
   compareMoments(a, b) || (one < other ? -1 : one > other ? 1 : 0)
 
 /** Says whether a name holds. `called` is what it has to lead to, if not to just any entry */
@@ -47,18 +50,22 @@ const sift = (as: unknown, held: unknown, keep: Keep): unknown => {
 /**
  * Checks what readEntry() gave, by the IDs of the entries, against each other. The order of arrival has no say.
  * Leave out what was turned away, waits or was refused, because that is treated as absent. What a `switch` stops
- * and what was taken out is not looked at here. When more arrives, this starts again from what readEntry() gave.
+ * comes in as `stopped`, and what was taken out is not looked at here. When more arrives, this starts again from
+ * what readEntry() gave. Those that count stand in the result in their order.
  */
 export const checkBook = <Features extends Kinds>(
   readings: ReadonlyMap<EntryId, Reading<Features>>,
   book: BookId,
   features: Features,
+  stopped: ReadonlySet<EntryId> = new Set(),
 ): Map<EntryId, Checked<Features>> => {
   const kinds: Kinds = { ...features, ...KINDS }
   const checked = new Map<EntryId, Checked>()
   const right: { id: EntryId; reading: Right<{}> }[] = []
   for (const [id, reading] of readings as ReadonlyMap<EntryId, Reading>) {
-    if (reading.state === 'right') right.push({ id, reading })
+    const { text, raw, written } = reading
+    if (stopped.has(id)) checked.set(id, { text, raw, written, state: 'stopped' })
+    else if (reading.state === 'right') right.push({ id, reading })
     else checked.set(id, reading)
   }
 
