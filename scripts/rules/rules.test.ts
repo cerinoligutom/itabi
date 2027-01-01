@@ -302,7 +302,7 @@ describe('nothing in the packages escapes the check of types', () => {
         'packages/core/lib.dom.ts': 'export const a = 1\n',
         'packages/parts/sync/tsconfig.json': own('../../tsconfig.json', BROWSER),
         'packages/parts/sync/a.ts':
-          'export const title = (): string => document.title\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
+          'export const title = () => document.title\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/a.test.ts':
           "import { expectTypeOf } from 'vitest'\n\nimport type { title } from './a.ts'\n\nexpectTypeOf<typeof title>().returns.toEqualTypeOf<string>()\nexport const a = process.platform\n",
       }),
