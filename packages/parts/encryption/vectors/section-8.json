@@ -1,0 +1,166 @@
+{
+  "password": "Made up: Piñata Café",
+  "settings": {
+    "memoryMiB": 64,
+    "passes": 3,
+    "salt": "fe89bab5e92eb48754376f990c550b17"
+  },
+  "fromPassword": {
+    "base": "0ca668ddd25a77a618519289c4d54cf2b71e40a847acb28e8dba5e295301db8a",
+    "signIn": "45646f51acf7aece2bdfdc1bb27732c6e46dbed21274f3aaf9c38f6d924f3f3e",
+    "lock": "461cf2184f9a7fd080f074c5af0b2f63f01e363bcc1c8fada317c631757c94b0",
+    "nonce": "ba971b08d62c161b8b413b731590e266b6dd1f0d23ff5b9b",
+    "wrapped": "ba971b08d62c161b8b413b731590e266b6dd1f0d23ff5b9be565512e5fa043c0956e08a96b90811e6842ef7a60ca371f5fcc4bb199cea04df10a3379738b5c3533912bfba8511c58"
+  },
+  "paper": "BJK1 SZBA AW89 PHCK PAGV XKWT",
+  "recovery": "5ca61cfd6a57109b4593b2a1becf9a",
+  "fromRecovery": {
+    "base": "2c9d62d3f51e4ca95fc522e805279fdf0ba3db334d18e21543ae4ca5f1fd65c2",
+    "signIn": "d03f4c858db679441eda45c9c254a8b25e6cf0599ebb52c938b614190d92b01e",
+    "lock": "b48be2178670300efd81c1fac905ee9bbdef7a47146176b4c8969d2dead8a490",
+    "nonce": "36a4f9f3f8fd0847b9105edfd8054ea25f2c1b7ec0c70053",
+    "wrapped": "36a4f9f3f8fd0847b9105edfd8054ea25f2c1b7ec0c70053df6d60a6eb20dfaee14772525157f038f1c86a9bf16a95dd883d31d563141f4c5bc6c6f02fb04909ab04b9253b379d10"
+  },
+  "user": "36340bed2e90bf4a849d7a3954eb17ded79961e874862c884a0d9b0e9fea2d3d",
+  "ring": {
+    "books": [
+      {
+        "id": "ee83ddd14b1f82ef6d91845770bd2c20",
+        "keys": [
+          {
+            "id": "2e6184ab5d9d6eb7fdfbe4a210af053e",
+            "key": "b57978b72e6cb296469c0c7f0a98140c71922ac49a157cad4ef1c3cd3fc493ca"
+          }
+        ]
+      }
+    ],
+    "form": 1,
+    "number": 1,
+    "person": {
+      "id": "cdef9d12310adfba89cdb196942a72d5",
+      "keys": [
+        {
+          "id": "7615623f70eb3bc3beba002684ba7794",
+          "public": "d4aef2a4f0b9f676453c7e3474fd2259d25a9af1a3e2f55732bf7a08d1b154de",
+          "seed": "6d1163c7741bb8a85352e4dcfeec301004365c22dd615e67ea22926c43eb374a"
+        }
+      ]
+    }
+  },
+  "ringNonce": "cb00ff6564755d064c137bd9bc0172f387b71fd88402cd2c",
+  "lockedRing": "cb00ff6564755d064c137bd9bc0172f387b71fd88402cd2cce775c018ec860dec766f67cebbf8eed22211201ced483787fa8111bbed1df8c2d0eb44c53a1d71be75383176fbc54bd2a8dd290c9276626b5b249a622530a38ba4974b3139aa49850780bc6839bba2d7108d815e5e068eda61a14b486ecf41508588bbc742aa31955af409d80bacae28a98bd68607dbe4a27f3cf417db6051f8cada20b4337299b05e515008dce6119a0752630cbf1a0f5186328bafb602dbfbb5ad8cb9b6698e46f7ef348f29c5fd5f11533b5b019ea33aadb636394e7b36d7fd4950d288fedf37108a5d1ec4e62db24c686b97ba1d9e7a9aa462a8e8ba1c5de026f9685af95437ad735d3cc3284ae0bca3c3b228fea2d3869a32007f0d2a5f4dc445a6f7d4889c92bf076eddd6ff61481b7bac562cf9f99a222262273c910b910bd32d73e61b4461c9299bffc3b37bc6ee1915eeb47542f81de192d2b9cbca708d1e4a8d12fb7a3dd320759157db0d9a7733842e7a2911710efc0a6988fde489ad8b078a3676c234820d39b1f85ef0fdb3ad54acbf8bb058f43a4d1b579b3ce136f382364bbcd680b0da10facefaae0918755feda13e55b53106e3a785a590d271d147d675e328d2b46e0d074cc921a9a938db6ab9de600c7023f5da2568e27b87bfa2d7f36b47baea092558dafd3d03220955ac8df03ceed7cab4874636301e0a6bc6077a93a9163efb0e38af086055fec06f9df83e02be61faeb41b6db735fe28ab59aaf00f4e620dc73aa23b94",
+  "ringHash": "1f221c6cbf63e3db06871cc421ca1bd5f410b5d67aef9d324e12b7d1e594d085",
+  "device": "5ec9cacd2fc9339b389fc943ee386fb7",
+  "series": "fea7cada264c3f9563ea9e2457b8b90b",
+  "phoneSeed": "811b0be6d6a8b0f3e1c9a173114b8b7451d1572e692b521b123339adfabdb2ca",
+  "phonePublic": "15b94c7f44926bf54336f52408febbe3f7accfe0ad15643d4c665a7c0ae9a295",
+  "entries": [
+    {
+      "id": "4c43fd13ceae797efd6400bd1589401a",
+      "text": "{\"body\":{\"device\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"key\":\"15b94c7f44926bf54336f52408febbe3f7accfe0ad15643d4c665a7c0ae9a295\",\"name\":\"Blue phone\",\"number\":1,\"role\":\"owner\",\"version\":1},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"device\",\"written\":{\"at\":1799582400000,\"clock\":1799582400000,\"number\":1,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 1,
+      "signature": "bf21ad79838ad2adfe36f12df2afeeb5889b7545e54dccbb56eb6ce857cb120a4814bf00bc7d283afec19c033963765fe3f383a6e473a4a798bc797e66f2040a",
+      "place": 0,
+      "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "79cfabb3110161dc36b7fce4d2e53949ececa26dc9431bfa367afb7dfa04baa98aa37a5624d719458ac971c3b597c845396685a73ab146fe473017b263dfe90b",
+      "print": "10c5eb27667b0a27238904d77cecc65c7a56ff8a47264145d75241ba15e3ba30"
+    },
+    {
+      "id": "7510d3bac51d50ee25b66e6fcb73f85a",
+      "text": "{\"body\":{\"code\":\"PHP\",\"decimals\":2,\"symbol\":\"₱\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"currency\",\"written\":{\"at\":1799582400000,\"clock\":1799582400000,\"number\":2,\"offset\":480,\"tick\":1,\"zone\":\"Asia/Manila\"}}",
+      "number": 2,
+      "signature": "ae2be28488b0187d93c9b7565c69cc322bac080bc8af78b7ce2d24adaf36abfd2cc573742159508c65335c341a2455d06b5de3a96631b148d2acb1a76dc31b0a",
+      "place": 0,
+      "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "918f1e184cfbaa4af67dd3b49cc09fdef821e9c08fd8bb3858c3fe6d795cb337505c9db2b1a0ed84d9fca119772bff1b1289c960c3d60a4b9725b74fef297309",
+      "print": "82a2f0769504d602c7194a2325eb86302ce8a0bc1c48428afe42af7106a9b6fe"
+    },
+    {
+      "id": "1b2055ad486d6ce4fab12e521a11e950",
+      "text": "{\"body\":{\"balance\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":325000},\"name\":\"Cash\",\"type\":\"hand\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"account\",\"written\":{\"at\":1799582520000,\"clock\":1799582520000,\"number\":3,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 3,
+      "signature": "1be765e074e914a7f10587d26a5ead55c667b537c916394e58ef37eded5f0bef99277e504735e770566dd45aded62e3989516333dfcbc283cedaa2d8b656ec06",
+      "place": 0,
+      "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "e68a021c17fb0fba8ddc36bbcb4f00d0a2fb988870c2beaab1ff8eab92834f123b92c10d84765be9502961535289505707a13fe0867a4f51f53a40f8cd7f0308",
+      "print": "763a644f97a36c4baa790d9c3f15fe9a6b6ac1a3cfffa902759c29ed37671fd1"
+    },
+    {
+      "id": "c39f6b4d5d290908e42755f9ba4902f7",
+      "text": "{\"body\":{\"balance\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":418000},\"name\":\"E-wallet\",\"type\":\"debit\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"account\",\"written\":{\"at\":1799582580000,\"clock\":1799582580000,\"number\":4,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 4,
+      "signature": "76e569b7828c9501832eba45ecf0764f56cce6653a9ae64711dd43c0daee7ee5d6b2c483ad6c7f87ef185291c3f4e0c97d00ad2b1507acabb220f1e4c156700c",
+      "place": 0,
+      "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "deed7da4e53812f91d423cedf211b913fc44e44e3ae98df5a917f642fcecfe9f132812b2b12e0cbde701dc7736594d0be44eca567c9b5b9a3a5e8269143c790f",
+      "print": "3fb776a057c5678f2028a4fd0bbc93ccda275a2a434bc299131025879c173b91"
+    },
+    {
+      "id": "3360647cc5470751dad5f403cca5d617",
+      "text": "{\"body\":{\"colour\":\"orange\",\"for\":\"spending\",\"icon\":{\"emoji\":\"🍰\"},\"name\":\"Cakes\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"categories/category\",\"written\":{\"at\":1799582640000,\"clock\":1799582640000,\"number\":5,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 5,
+      "signature": "84f5b8a82e0645a2421b34da431a583a8b090b7c79a82d1d7054b825f4bdada65b87bbaab11608583997c57fb555e95083483a15ed9a6852087c5d4048a0220b",
+      "place": 0,
+      "seen": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "85a3273b6031e999a407e43b090e7d96f6c95ebba00222cf004e4a42787b78733c38592034b5de360f5d7218b4455f05d7da3a0f2491bf2511727bd154031e0f",
+      "print": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c"
+    },
+    {
+      "id": "cb12813d0b9986132466692f5876be97",
+      "text": "{\"body\":{\"account\":\"1b2055ad486d6ce4fab12e521a11e950\",\"amount\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":26500},\"category\":\"3360647cc5470751dad5f403cca5d617\",\"day\":\"2027-01-11\",\"name\":\"Piñata \\\"Café\\\"\",\"note\":\"Two slices\\nfor the team\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"expense\",\"written\":{\"at\":1799642100000,\"clock\":1799642100000,\"number\":6,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 6,
+      "signature": "f23a538b7196c2af6ebbddb32cbdbf7699be2acecb14e38da8282c72ee26c6b76b0d04849fd345c696c0fabdc215c03b8695c87739cce3fb7272969bf0529c04",
+      "place": 5,
+      "seen": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+      "note": "e810c8854e370519d9b0631c746988ba24d1349162ecc010c24f64502d8eeb7a38a9c07128d98d40de5002c0e63d2ea53ee05faa5e9c4d07b63c07de58cf9b03",
+      "print": "12b59fbe1706395f09ccac5ee1d107a206a76a77ff364feb33dd47a98a6e1b7d"
+    },
+    {
+      "id": "dd054187c74b3441cd21e4aee1a2a2b6",
+      "text": "{\"body\":{\"amount\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":100000},\"day\":\"2027-01-11\",\"fee\":{\"amount\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":1500}},\"from\":\"c39f6b4d5d290908e42755f9ba4902f7\",\"to\":\"1b2055ad486d6ce4fab12e521a11e950\"},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"transfer\",\"written\":{\"at\":1799646600000,\"clock\":1799646600000,\"number\":7,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 7,
+      "signature": "6faf5e3d3c215b71af511e057b7abfac263fa507e6ee9b0e21e6dc232bd8989a64bb267e8395dadbc60563480a4ee07b3bbeaa4a69f7d34e9ce3f66ca3278509",
+      "place": 5,
+      "seen": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+      "note": "6b8fe9d92b9cb7b780a5f6c0502ae4461231315929df8fff2a04b57d55ec6d2681d00b4eeff4139d69925e2be9c214747c71f21028d5b342fcdc63e7d85ba50b",
+      "print": "c425d4e9b81dd5f7032809a17595381b9277f4efa3fe36afc7c703e5deeedfa0"
+    },
+    {
+      "id": "66899f4bb763c48c855da92b4e2e847c",
+      "text": "{\"body\":{\"account\":\"1b2055ad486d6ce4fab12e521a11e950\",\"amount\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":390000},\"before\":\"1b2055ad486d6ce4fab12e521a11e950\",\"gap\":\"everyday\",\"knew\":[\"cb12813d0b9986132466692f5876be97\",\"dd054187c74b3441cd21e4aee1a2a2b6\"]},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"count\",\"written\":{\"at\":1799658000000,\"clock\":1799658000000,\"number\":8,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 8,
+      "signature": "1c1d424b472296839aecc6319fc0bafce14c1b880de2182374c701cada1461264a7b29fe44c4e0005e3d54e5391e2be2a34d13fe4f424010ae9acdbf4b2f930f",
+      "place": 5,
+      "seen": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+      "note": "4b13ffd222942c3f0b2edb180208230119de4d51936682ad5539e4e2061798b25e2c99948067d238ea06abb6191d06799c3533140138e294923a79eeb75c9a0a",
+      "print": "ee0dc97475aaffd964cd091d3c35efd96cea163b8a3b21a8886e31b7c539e013"
+    },
+    {
+      "id": "c231d90cf3c6a06430e2825e00156e67",
+      "text": "{\"body\":{\"of\":\"cb12813d0b9986132466692f5876be97\",\"set\":{\"amount\":{\"currency\":\"7510d3bac51d50ee25b66e6fcb73f85a\",\"minor\":25600}},\"was\":{\"amount\":\"cb12813d0b9986132466692f5876be97\"}},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"correct\",\"written\":{\"at\":1799658000000,\"clock\":1799657940000,\"number\":9,\"offset\":480,\"tick\":1,\"zone\":\"Asia/Manila\"}}",
+      "number": 9,
+      "signature": "ddfa785d9c33abac1493f60fecd1821112ab0e0d1c11c86d00bb6167edda9c4ff7ceb7d332c6d6f6f75a9bde2bbc72b45a9bde60bb160df9f8a2bb4655459e0e",
+      "place": 5,
+      "seen": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+      "note": "172bdf155c31f5227fbd9487c4cd3ea96d8263074b2bf124103f646b6f78b89b2cfdcb7b732dd166f0f65986af4dc84b86c1d3cde8e46b29491d486d9d9d0d01",
+      "print": "9f14188ed7ac4e78685150530299d453af45356ee9a8caad61b38a6570e5a542"
+    },
+    {
+      "id": "8b146bbf1d0e3833f8a865b1fc6d42f6",
+      "text": "{\"body\":{\"fixes\":[\"c231d90cf3c6a06430e2825e00156e67\"],\"of\":\"cb12813d0b9986132466692f5876be97\",\"saw\":[\"cb12813d0b9986132466692f5876be97\"]},\"by\":\"5ec9cacd2fc9339b389fc943ee386fb7\",\"form\":1,\"kind\":\"remove\",\"written\":{\"at\":1799658300000,\"clock\":1799658300000,\"number\":10,\"offset\":480,\"tick\":0,\"zone\":\"Asia/Manila\"}}",
+      "number": 10,
+      "signature": "bb2dcc9e03603a0f3883a27c86ca0d9d8557fc206522eb1a56c07ea848fc3b9444ab11827f8a1b830c4de2f1f58ba271ec164cfee73ebe915e592d5147528f03",
+      "place": 5,
+      "seen": "1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+      "note": "78070ea4c272cd2d4b2f040a53d3d414ec7df78c4ce06d6a197b8d20ab487fa9bb22dac6274ce1fd42064ab25ffa916026b54c76e8bbc48a1a4106cfc6c2f307",
+      "print": "cc2fd466878f8973e14f49c250261d47a1713f16fd060dde3997ccd2c951de38"
+    }
+  ],
+  "sixth": {
+    "label": "itabi lock 1 ee83ddd14b1f82ef6d91845770bd2c20 cb12813d0b9986132466692f5876be97 5ec9cacd2fc9339b389fc943ee386fb7 fea7cada264c3f9563ea9e2457b8b90b 6 2e6184ab5d9d6eb7fdfbe4a210af053e",
+    "seen": "itabi seen 1 ee83ddd14b1f82ef6d91845770bd2c20 cb12813d0b9986132466692f5876be97 5ec9cacd2fc9339b389fc943ee386fb7 fea7cada264c3f9563ea9e2457b8b90b 6 2e6184ab5d9d6eb7fdfbe4a210af053e 5ec9cacd2fc9339b389fc943ee386fb7 5 1c85515c0e8d9da00309ef5fee62fa9b73728d154dc07f8c9d477b48a45eed5c",
+    "nonce": "9d57e7a43eb1e6345b3bce36ef499e050fa4a9d6a9c04058",
+    "locked": "9517b7190c9f6083af055967c9af4eb618612d26370740bf3ba1341254060afd37005fe8f131970c8c014b153398b10c903c7b43bedb5cdc12a00763d2f6ae0380369f9233ec31769fbe50d021376af4915a179a9fa934d49312c3f36654791c83b3678480ed01c2b3075f07ea7973dbdd9773f1315dd83925454a5abf5412286621d68ef31f72f38054d523270e1693c310ecc85b5d076f8298881328894aa678470e43133db11613c8a19c2860f3eef917ed95dff480d7d784a09eca227bc0c509354daf1e85211664b2bfacfc393efbd38ae86d69576a90bd6f7c42306b37df4a99602120f7cf24309666ad5316f4ffde12939eeca00af8c3f99d6b73da9dd54d83a73cfd2c58395b4194c44c3a8f8d8fee9d63aaeb9e3e1f40906290783174eb5e5d09807a869d7ca1dadfef7e5eb534520783a804bf04b7c50fc5f1e2dbde5be0714b1bb0ab2a48fdee542d76ebe19819e8d497b39e5e59fb9da5ef4a5bdd71a751115d054b833537eaa492a295e6d732a5212c881190d24c91ef61a99961f6cf01f475091585641716f3290607a43f4dd4b7283b08df6d3c33498b812a3b3e920d43cc2c7924f12d7dd5824b78c2629ca7bcc1f687c6a3667b02d41d6e3430cb88a4c924b0e68d308667f92ff1f063cc52f2d44487011b7b8de5b6fbad4e9caaa77f802d372e4cf93f7f4c24f7925c29a61621f975834e3e15639a24b113b016c041d1172d69e210f12efb9276",
+    "hash": "ccc2653f0e420e1d2dc988671dd6c1dad945f1001e58bc32111d4f2cb5edce24"
+  }
+}
