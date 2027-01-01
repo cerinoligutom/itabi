@@ -93,7 +93,7 @@ Nothing has to be converted now, because no entry exists yet. After the first re
 
 The ID and the book are not in the text. They stand in the label, and the signature covers them, so they cannot contradict it. The ID is also the name of whatever the entry made, such as an account.
 
-1. **The order** goes by `at`, then by `tick`, then by the ID, the smaller one first. `at` is the clock and `tick` is 0, as long as that is later than everything the writer had seen. Otherwise `at` is the latest one it had seen, with one `tick` more than the last entry there. If that `tick` is at its limit, it takes the next millisecond with `tick` 0. What waits or was refused plays no part in this, and neither does what the entry itself lets wait or refuses. If no later place is left, it takes the last one.
+1. **The order** goes by `at`, then by `tick`, then by the ID, the smaller one first. `at` is the clock and `tick` is 0, as long as that is later than everything the writer had seen. Otherwise `at` is the latest one it had seen, with one `tick` more than the last entry there. If that last entry already has a `tick` of a billion, it takes the next millisecond with `tick` 0. What waits or was refused plays no part in this, and neither does what the entry itself lets wait or refuses. If no later place is left, it takes the last one.
 2. **The clock** decides what hour the app shows, and what came first between a purchase and a count.
 3. **The distance to UTC** is written down, so that no device needs a table of time zones to read an old entry, or works it out from a newer table that says something else.
 4. **The number** starts at 1 and goes up by one from the highest the device knows in its own name. It counts what the device writes. The running number in the label counts what it sends.
@@ -172,7 +172,7 @@ Nothing in phase 0 writes `switch`, but its apps already obey it. Otherwise an o
 
 ## 5. What cannot be right
 
-Such an entry is kept and never counts, and [the app says so](#what-the-app-says-about-it). Every device has to decide that alike, so this list is part of the form. So is the order in which an app checks: whether the text is JSON within the limits of size, whether its `form` is a higher whole number within the range of section 1, the rest of the first line below, what every entry holds, `must`, the kind, and then everything else. What stops it first decides, and the rest is not looked at.
+Such an entry is kept and never counts, and [the app says so](#what-the-app-says-about-it). Every device has to decide that alike, so this list is part of the form. So is the order in which an app checks: whether the text is JSON within the limits of size, whether its `form` is a higher whole number within the range of section 1, once it is rounded to a 64-bit floating-point number as JavaScript does when it reads JSON, the rest of the first line below, what every entry holds, `must`, the kind, and then everything else. What stops it first decides, and the rest is not looked at.
 
 | What                   | Limit                                                                                                                                                                                                                                   |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
