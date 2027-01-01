@@ -63,7 +63,46 @@ Get the change with: git fetch origin pull/31/head && git checkout --detach FETC
 Change nothing. Write your findings on the pull request, or sign it off. Report which of the two, and why.
 ```
 
-Then end your turn. Orca wakes you when a worker is done or has a question. Once a change is merged, release its worker and remove the worktree with `orca worktree rm`.
+Then end your turn. Orca wakes you when a worker is done or has a question. Once a change is merged, release its workers and remove their worktrees, as the next part says.
+
+## Removing a worktree
+
+These steps leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+
+**First, for either kind.** This changes no file and no branch:
+
+```sh
+id=$(gh pr view 31 --json state,headRefOid --jq 'select(.state == "MERGED").headRefOid') &&
+  git -C /PATH/TO/WORKTREE fetch origin "$id" &&
+  git -C /PATH/TO/WORKTREE merge-base --is-ancestor HEAD "$id" &&
+  echo "merged: $id" &&
+  git -C /PATH/TO/WORKTREE status --short --ignored
+```
+
+Go on only if it prints `merged:` with an ID, and below that nothing but `!! .env.worktree` and `!! node_modules/`. The set-up makes those two by itself. Look at anything else, and save it outside the worktree or ask the owner. Orca deletes files that git ignores, such as `*.local`, without a word. Then run the check again.
+
+**The builder's:**
+
+```sh
+orca worktree rm --worktree path:/PATH/TO/12-money --delete-branch
+```
+
+Orca keeps the branch if a later change touched the same lines on `main`. If `git branch --list 12-money` still shows it, compare it with the ID that the check printed:
+
+```sh
+git merge-base --is-ancestor 12-money ID && git branch -D 12-money
+```
+
+**The reviewer's.** It stands on a commit and not on its own branch. Put it back first, or Orca keeps that branch and may make a second one:
+
+```sh
+git -C /PATH/TO/12-review switch 12-review &&
+  orca worktree rm --worktree path:/PATH/TO/12-review --delete-branch
+```
+
+If only the removal stops, the worktree is already back on its branch, and the whole check no longer fits. Settle what stopped it, run the `status` line alone, and then the removal alone.
+
+If anything else stops, or a branch is still there at the end, look at what it holds and ask the owner. Never use `--force`, and never run `git branch -D` by itself.
 
 ## While they work
 
