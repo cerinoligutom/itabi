@@ -63,7 +63,39 @@ Get the change with: git fetch origin pull/31/head && git checkout --detach FETC
 Change nothing. Write your findings on the pull request, or sign it off. Report which of the two, and why.
 ```
 
-Then end your turn. Orca wakes you when a worker is done or has a question. Once a change is merged, release its worker and remove the worktree with `orca worktree rm`.
+Then end your turn. Orca wakes you when a worker is done or has a question. Once a change is merged, release its workers and remove their worktrees, as the next part says.
+
+## Removing a worktree
+
+These commands leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+
+**The builder's.** Orca deletes the branch if it can prove that it was merged, also by squash:
+
+```sh
+orca worktree rm --worktree path:/PATH/TO/12-money --delete-branch
+```
+
+Once a later change has touched the same lines on `main`, Orca can no longer prove it, and keeps the branch. If `git branch --list 12-money` still shows it, compare it with what was merged, not with `main`:
+
+```sh
+gh pr view 31 --json state --jq .state | grep -qx MERGED &&
+  git fetch origin pull/31/head &&
+  git merge-base --is-ancestor 12-money FETCH_HEAD &&
+  git branch -D 12-money
+```
+
+**The reviewer's.** It stands on a commit of the pull request and not on its own branch. Put it back on its branch first, or Orca keeps that branch and may make a second one:
+
+```sh
+git -C /PATH/TO/12-review fetch origin pull/31/head &&
+  git -C /PATH/TO/12-review merge-base --is-ancestor HEAD FETCH_HEAD &&
+  git -C /PATH/TO/12-review switch 12-review &&
+  orca worktree rm --worktree path:/PATH/TO/12-review --delete-branch
+```
+
+If only the last line stops, for example at a file that was not committed, the worktree is already back on its branch. Once that is settled, run only the last line again.
+
+These commands stop before anything is lost: at a commit that the pull request does not hold, at a file that was not committed, or at a pull request that is not merged. If a command stops, or a branch is still there at the end, look at what it holds and ask the owner. Never use `--force`, and never run `git branch -D` by itself.
 
 ## While they work
 
