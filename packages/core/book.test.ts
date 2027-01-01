@@ -482,6 +482,34 @@ describe('a correction', () => {
     }
   })
 
+  test('finds no name in a value of the wrong kind, in any order of arrival', () => {
+    const reasons = (of: string, target: string, set: Parts) => {
+      const all = [
+        ...Object.entries(BASE),
+        [X, correct(of, set)],
+        [Y, target],
+        [Z, expense({}, 30)],
+      ]
+      return [all, all.toReversed()].map((texts) => check(texts as [string, string][]).get(X))
+    }
+    const main = correct(BOOK, { main: null }, {}, 10)
+    for (const was of [{ 0: Z }, { amount: 7, day: Z }]) {
+      for (const reading of reasons(Y, main, { was })) expect(reading).toMatchObject(wrong('later'))
+    }
+    for (const was of [[Z], [[Z]], Z]) {
+      for (const reading of reasons(Y, main, { was })) expect(reading).toMatchObject(wrong('part'))
+    }
+    // The same for a single name, a list of names and a value with parts
+    for (const set of [
+      ...[{ account: [Z] }, { alike: Z }, { alike: { 0: Z } }, { alike: [[Z]] }],
+      ...[{ amount: [Z] }, { amount: Z }, { amount: [money(5, Z)] }],
+    ]) {
+      for (const reading of reasons(Y, expense(), set)) {
+        expect(reading, JSON.stringify(set)).toMatchObject(wrong('part'))
+      }
+    }
+  })
+
   test('may leave parts that only go wrong together', () => {
     expect(fix({ amount: money(5, YEN) })).toMatchObject(counts)
     const both = correct(Y, { from: BANK, fee: { amount: money(1, YEN) } })

@@ -38,8 +38,9 @@ const sift = (as: unknown, held: unknown, keep: Keep): unknown => {
   }
   if (typeof as !== 'object' || as === null || !('called' in as)) return held
   const called = as.called as string | undefined
-  // Only `was` is one of a kind: it has a name under each of its parts
-  const names = (as instanceof z.ZodCustom ? Object.values(held as object) : [held]) as EntryId[]
+  // Only `was` is one of a kind: it has a name under each of its parts, and a list in its place has none
+  const parts = isRecord(held) ? Object.values(held) : []
+  const names = (as instanceof z.ZodCustom ? parts : [held]) as EntryId[]
   return names.map((name) => keep(name, called)).every(Boolean) ? held : undefined
 }
 
