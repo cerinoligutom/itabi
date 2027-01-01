@@ -48,20 +48,24 @@ export const add = (a: Money, b: Money): Money => {
  */
 export const split = (amount: Money, shares: readonly number[]): Money[] => {
   const { minor, currency } = checked(amount)
-  // Read once. A share that was never filled in comes out as undefined, and is refused
-  const copy = Array.from(shares)
-  const valid = copy.every((share) => Number.isSafeInteger(share) && share >= 0)
-  const total = valid ? copy.reduce((sum, share) => sum + BigInt(share), 0n) : 0n
-  if (total === 0n) throw new RangeError('shares are whole numbers, and not all zero')
+  if (!Array.isArray(shares)) throw new RangeError('shares must be a list')
+  // Read each position once, including any missing from the original length.
+  const weights = Array.from({ length: shares.length }, (_, index) => {
+    const share = shares[index]
+    if (!Number.isSafeInteger(share) || share < 0) throw new RangeError('invalid share')
+    return BigInt(share)
+  })
+  const total = weights.reduce((sum, weight) => sum + weight, 0n)
+  if (total === 0n) throw new RangeError('at least one share must be positive')
 
   const whole = BigInt(Math.abs(minor))
-  const parts = copy.map((share) => {
-    const product = whole * BigInt(share)
+  const parts = weights.map((weight) => {
+    const product = whole * weight
     return { units: product / total, lost: product % total }
   })
   let left = parts.reduce((rest, part) => rest - part.units, whole)
   // The sort keeps the earlier of two equal parts first
-  for (const part of [...parts].sort((a, b) => Number(b.lost - a.lost))) {
+  for (const part of parts.toSorted((a, b) => Number(b.lost - a.lost))) {
     if (left === 0n) break
     part.units += 1n
     left -= 1n

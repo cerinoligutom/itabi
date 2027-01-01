@@ -10,12 +10,11 @@ export type Random = (length: number) => Uint8Array
 
 // 128 random bits as 32 lowercase hex characters, so that a device can make one without asking anyone
 const id = <Kind>(random: Random): Id<Kind> => {
-  const bytes = Array.from(random(16))
-  const isByte = (byte: number) => Number.isInteger(byte) && byte >= 0 && byte <= 255
-  if (bytes.length !== 16 || !bytes.every(isByte)) {
-    throw new RangeError('an ID takes 16 random bytes')
-  }
-  return bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('') as Id<Kind>
+  const source = random(16)
+  // Copy the bytes in memory order, even if the source changes how it iterates.
+  const bytes = source instanceof Uint8Array ? new Uint8Array(source) : null
+  if (bytes?.length !== 16) throw new RangeError('an ID takes 16 random bytes')
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('') as Id<Kind>
 }
 
 export const bookId = (random: Random): BookId => id(random)

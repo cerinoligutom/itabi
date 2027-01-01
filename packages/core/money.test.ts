@@ -142,8 +142,25 @@ describe('a record or a list that changes while it is read', () => {
 })
 
 describe('splitting', () => {
+  test('refuses a record that looks like a list of shares', () => {
+    const record = { 0: 1, 1: 2, length: 1.5 }
+    expect(() => split(money(10, 'a'), record as unknown as number[])).toThrow(RangeError)
+  })
+
+  test('assigns each share to its position even if the list iterates backwards', () => {
+    const by = [1, 3]
+    Object.defineProperty(by, Symbol.iterator, { value: () => by.toReversed().values() })
+    expect(units(split(money(100, 'a'), by))).toEqual([25, 75])
+  })
+
+  test('refuses a share that disappears while the list is read', () => {
+    const by = [1, 3]
+    Object.defineProperty(by, 0, { get: () => (by.length = 1) })
+    expect(() => split(money(100, 'a'), by)).toThrow(RangeError)
+  })
+
   test('refuses a share that was never filled in', () => {
-    const shares = Array.from<number>({ length: 0 })
+    const shares: number[] = []
     shares[1] = 1
     expect(() => split(money(10, 'a'), shares)).toThrow(RangeError)
   })
@@ -159,6 +176,8 @@ describe('splitting', () => {
     [100, [1, 0, 3], [25, 0, 75]],
     // The part that lost the most gets the unit, wherever it stands
     [10, [1, 2], [3, 7]],
+    // Three spare units go to the last two parts and then the first of the tied pair
+    [5, [1, 1, 3, 3], [1, 0, 2, 2]],
     [0, [1, 1], [0, 0]],
     [MAX, [MAX, MAX], [(MAX + 1) / 2, (MAX - 1) / 2]],
   ])('%i by %j gives %j', (amount, by, parts) => {

@@ -28,6 +28,13 @@ describe.each([
     expect(asked).toEqual([16])
   })
 
+  test('uses the bytes in order even if the source overrides iteration', () => {
+    const bytes = new Uint8Array(16)
+    bytes[0] = 255
+    Object.defineProperty(bytes, Symbol.iterator, { value: () => bytes.toReversed().values() })
+    expect(make(giving(bytes))).toBe('ff000000000000000000000000000000')
+  })
+
   test('keeps every bit', async () => {
     await fc.assert(
       fc.property(sixteen, (bytes) => {
@@ -39,6 +46,8 @@ describe.each([
   })
 
   test.each([
+    ['a record with numbered fields', Object.assign({ length: 16 }, new Uint8Array(16))],
+    ['16 wider integers', new Uint16Array(16)],
     ['signed bytes', Array.from({ length: 16 }, () => -1)],
     ['numbers above 255', Array.from({ length: 16 }, () => 256)],
     ['fractions', Array.from({ length: 16 }, () => 0.5)],

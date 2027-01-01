@@ -106,10 +106,9 @@ describe('converting', () => {
         const bottom = 10n ** BigInt(6 + from.decimals)
         const exact = BigInt(minor) * BigInt(value.replace('.', '')) * 10n ** BigInt(to.decimals)
         const size = (n: bigint) => (n < 0n ? -n : n)
-        if (result === null) {
-          expect(size(exact) > BigInt(Number.MAX_SAFE_INTEGER) * bottom).toBe(true)
-          return
-        }
+        const pastLimit = size(exact) - BigInt(Number.MAX_SAFE_INTEGER) * bottom
+        expect(result === null).toBe(2n * pastLimit >= bottom)
+        if (result === null) return
         const off = size(BigInt(result) * bottom - exact)
         expect(2n * off <= bottom).toBe(true)
         if (2n * off === bottom) expect(size(BigInt(result) * bottom) > size(exact)).toBe(true)
@@ -156,12 +155,30 @@ describe('converting', () => {
     expect(() => convert(money(100, one.id), one, two, between(one, two, '1'))).toThrow(TypeError)
   })
 
+  test.each(['2', '0.99999999999999999999', '1.00000000000000000001'])(
+    'refuses a rate of %s within one line, even if rounding would hide it',
+    (value) => {
+      expect(() => converted(100, usd, { ...usd }, value)).toThrow(TypeError)
+    },
+  )
+
+  test.each(['1', '1.0', '1.00000000'])('keeps the amount within one line at %s', (value) => {
+    expect(converted(-100, usd, { ...usd }, value)).toEqual(money(-100, usd.id))
+  })
+
+  test('still checks the amount and the rate within one line', () => {
+    const by = between(usd, usd, '1')
+    expect(() => convert(money(0, php.id), usd, usd, by)).toThrow(TypeError)
+    expect(() => convert(money(0, usd.id), usd, usd, { ...by, source: '' })).toThrow(RangeError)
+    expect(() => convert(money(0, usd.id), usd, usd, between(php, php, '1'))).toThrow(TypeError)
+    expect(() => converted(0, usd, usd, '2')).toThrow(TypeError)
+  })
+
   test('takes two lines with one code, as two phones that were offline would make them', () => {
     const mine = line('PHP', 2)
     const yours = { ...line('PHP', 0), id: 'line-yours' }
-    expect(convert(money(500, mine.id), mine, yours, between(mine, yours, '1'))).toEqual(
-      money(5, yours.id),
-    )
+    expect(converted(500, mine, yours, '1')).toEqual(money(5, yours.id))
+    expect(converted(500, mine, yours, '2')).toEqual(money(10, yours.id))
   })
 
   test.each([
@@ -189,6 +206,12 @@ describe('converting', () => {
 
   test('refuses a result that is too large to be exact', () => {
     expect(() => converted(Number.MAX_SAFE_INTEGER, usd, php, '2')).toThrow(RangeError)
+  })
+
+  test.each([1, -1])('checks the limit after rounding %i unit', (minor) => {
+    const limit = Number.MAX_SAFE_INTEGER
+    expect(converted(minor, usd, php, `${limit}.49`)).toEqual(money(minor * limit, php.id))
+    expect(() => converted(minor, usd, php, `${limit}.5`)).toThrow(RangeError)
   })
 
   test('at a rate of one keeps every unit', async () => {

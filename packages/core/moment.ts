@@ -18,12 +18,10 @@ const checked = ({ at, tick, zone }: Moment): Moment => {
   return { at, tick, zone }
 }
 
+const order = (a: Moment, b: Moment): number => a.at - b.at || a.tick - b.tick
+
 /** Which of two was written later. The zone has no say. Two that are equal are ordered by their IDs */
-export const compareMoments = (a: Moment, b: Moment): number => {
-  const one = checked(a)
-  const other = checked(b)
-  return one.at - other.at || one.tick - other.tick
-}
+export const compareMoments = (a: Moment, b: Moment): number => order(checked(a), checked(b))
 
 /**
  * The moment of writing, strictly after everything that the writer had seen, whatever the clock says.
@@ -34,7 +32,7 @@ export const momentOfWriting = (now: number, zone: string, seen: Iterable<Moment
   let latest: Moment | undefined
   for (const one of seen) {
     const read = checked(one)
-    if (!latest || compareMoments(read, latest) > 0) latest = read
+    if (!latest || order(read, latest) > 0) latest = read
   }
   if (!latest || now > latest.at) return written
   return checked({ at: latest.at, tick: latest.tick + 1, zone })

@@ -7,6 +7,23 @@ import { changing } from './testing/changing.ts'
 const zone = 'Asia/Manila'
 const seenAt = (at: number, tick = 0): Moment => ({ at, tick, zone: 'Europe/Berlin' })
 
+describe('comparing moments', () => {
+  test('orders by time, then tick, and ignores the zone', () => {
+    const first = seenAt(-1, Number.MAX_SAFE_INTEGER)
+    const second = seenAt(0)
+    const third = seenAt(0, 1)
+    expect(compareMoments(first, second)).toBeLessThan(0)
+    expect(compareMoments(third, second)).toBeGreaterThan(0)
+    expect(compareMoments(third, { ...third, zone })).toBe(0)
+  })
+
+  test.each(['at', 'tick', 'zone'])('refuses either moment without its %s', (part) => {
+    const broken = { ...seenAt(1000), [part]: undefined }
+    expect(() => compareMoments(broken, seenAt(1000))).toThrow(RangeError)
+    expect(() => compareMoments(seenAt(1000), broken)).toThrow(RangeError)
+  })
+})
+
 describe('the moment of writing', () => {
   test('is the clock and the zone of the writer', () => {
     expect(momentOfWriting(1000, zone, [])).toEqual({ at: 1000, tick: 0, zone })
@@ -38,10 +55,9 @@ describe('the moment of writing', () => {
     expect(momentOfWriting(1500, zone, [seen])).toEqual({ at: 2000, tick: 4, zone })
   })
 
-  test.each(['at', 'tick', 'zone'])('is not compared without its %s', (part) => {
-    const broken = { ...seenAt(1000), [part]: undefined }
-    expect(() => compareMoments(broken, seenAt(1000))).toThrow(RangeError)
-    expect(() => compareMoments(seenAt(1000), broken)).toThrow(RangeError)
+  test('needs no extra tick if the clock has passed an exhausted counter', () => {
+    const seen = [seenAt(999, Number.MAX_SAFE_INTEGER)]
+    expect(momentOfWriting(1000, zone, seen)).toEqual({ at: 1000, tick: 0, zone })
   })
 
   test.each([[undefined], [5], [['Asia/Manila']]])(
@@ -85,8 +101,11 @@ describe('the moment of writing', () => {
   test.each([
     [1.5, zone, []],
     [Number.NaN, zone, []],
+    [Number.MAX_SAFE_INTEGER + 1, zone, []],
     [1000, '', []],
     [1000, zone, [seenAt(Number.NaN)]],
+    [1000, zone, [seenAt(900), seenAt(500, 0.5)]],
+    [1000, zone, [seenAt(900, Number.MAX_SAFE_INTEGER + 1)]],
     [1000, zone, [seenAt(2000, -1)]],
     [1000, zone, [seenAt(2000, Number.MAX_SAFE_INTEGER)]],
   ])('is refused for %s in “%s” after %j', (now, where, seen) => {
