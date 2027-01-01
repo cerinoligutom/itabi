@@ -100,12 +100,15 @@ describe.each([
           ? repack(sample.text, sample.signature, 'entry', l)
           : lock.lock(current, l, who, read(sample.text), {})
       const copy = open(b, l)
-      const reading = copy.check(who)!
+      const reading = copy.check(who)
+      expect(reading).toMatchObject({ signatureFits: true, writerFits: true })
       expect(copy.signature).toBe(sample.signature)
       expect(reading.text).toBe(sample.text)
       expect(reading.state).toBe(sample.number === 5 ? 'unknown' : 'right')
       expect(b.locked.length).toBe([7, 8].includes(l.number) ? 1040 : 528)
-      expect(copy.check({ ...who, as: who.as === 'person' ? 'device' : 'person' })).toBeUndefined()
+      expect(
+        copy.check({ ...who, as: who.as === 'person' ? 'device' : 'person' }).signatureFits,
+      ).toBe(false)
     }
   })
   it('binds the note to its sender, place, print, key and label, but omits the key from the list', () => {
@@ -141,7 +144,7 @@ describe.each([
     expect(() => open({ ...box, nonce: flip(box.nonce) })).toThrow()
     expect(() => open({ ...box, locked: flip(box.locked) })).toThrow()
     for (const change of [{ person }, { public: signing.public }]) {
-      expect(open().check({ ...signer, ...change })).toBeUndefined()
+      expect(open().check({ ...signer, ...change }).signatureFits).toBe(false)
     }
     expect(() => lock.lock(current, label, signer, read(v.entries[0]!.text), {})).toThrow()
   })
@@ -161,26 +164,31 @@ describe.each([
     expectTypeOf(copy.reading).not.toHaveProperty('entry')
     if (copy.reading.raw) Object.assign(copy.reading.raw, { by: person })
     const checked = copy.check(signer)
-    expectTypeOf(checked).toEqualTypeOf<Reading | undefined>()
+    expectTypeOf(checked).not.toExtend<Reading>()
     expect(checked).toMatchObject({ state: 'right', entry: read(snack.text) })
     const bad = open(repack(snack.text, '00'.repeat(64)))
     expect(bad.reading.state).toBe('right')
     expect(bad.reading).not.toHaveProperty('entry')
-    expect(bad.check(signer)).toBeUndefined()
+    expect(bad.check(signer)).toMatchObject({ signatureFits: false, writerFits: true })
+    expect(bad.check(signer)).not.toHaveProperty('entry')
   })
   it('keeps newer forms, unknown signers and missing features visible before checking', () => {
     const text = v.entries[0]!.text.replace('"form":1', '"form":2')
     const copy = open(repack(text, undefined, 'device', label, owner.seed))
     expect(copy.reading).toEqual({ state: 'newer', text })
-    expect(copy.check(owner)).toEqual(copy.reading)
-    expect(copy.check(signer)).toBeUndefined()
+    expect(copy.check(owner)).toEqual({
+      ...copy.reading,
+      signatureFits: true,
+      writerFits: undefined,
+    })
+    expect(copy.check(signer).signatureFits).toBe(false)
     for (const original of [text, snack.text]) {
       const unknown = open(
         repack(original, '00'.repeat(64), 'entry', label, phoneSeed, 512, person),
       )
       expect(unknown.person).toBe(person)
       expect(unknown.reading.state).toBe(original === text ? 'newer' : 'right')
-      expect(unknown.check({ ...signer, person })).toBeUndefined()
+      expect(unknown.check({ ...signer, person }).signatureFits).toBe(false)
     }
     const missing = snack.text.replace('"written":', '"must":["future"],"written":')
     expect(open(repack(missing)).reading.state).toBe('missing')
@@ -190,14 +198,23 @@ describe.each([
     for (const text of [large, large + large]) {
       const copy = open(repack(text))
       expect(copy.reading).toEqual({ state: 'wrong', line: 'text', text })
-      expect(copy.check(signer)).toEqual(copy.reading)
+      expect(copy.check(signer)).toEqual({
+        ...copy.reading,
+        signatureFits: true,
+        writerFits: undefined,
+      })
     }
     const deep = v.entries[0]!.text.replace(
       '"body":{',
       '"body":{"a":' + '['.repeat(17) + ']'.repeat(17) + ',',
     )
     const record = open(repack(deep, undefined, 'device', label, owner.seed))
-    expect(record.check(owner)).toEqual({ state: 'wrong', line: 'text', text: deep })
+    expect(record.check(owner)).toMatchObject({
+      state: 'wrong',
+      line: 'text',
+      text: deep,
+      signatureFits: true,
+    })
     const full = snack.text.replace(
       '{"body"',
       '{"a":"' + 'x'.repeat(65536 - s.from_string(snack.text).length - 7) + '","body"',
@@ -213,24 +230,72 @@ describe.each([
       repack(snack.text, ''),
       repack(snack.text + ' ', snack.signature),
       repack(snack.text, undefined, 'device'),
-      repack(snack.text.replace(device, person)),
       repack(v.entries[0]!.text),
     ]) {
-      expect(open(b).check(signer)).toBeUndefined()
+      const result = open(b).check(signer)
+      expect(result.signatureFits).toBe(false)
+      expect(result).not.toHaveProperty('entry')
     }
+    const mismatch = open(repack(snack.text.replace(device, person))).check(signer)
+    expect(mismatch).toMatchObject({ signatureFits: true, writerFits: false })
+    expect(mismatch).not.toHaveProperty('entry')
+    const unreadable = open(repack(snack.text.replace(device, '?'))).check(signer)
+    expect(unreadable).toMatchObject({ signatureFits: true, writerFits: undefined, state: 'wrong' })
     for (const b of [pack(new Uint8Array(512)), pack(s.pad(new Uint8Array(79), 512))])
       expect(() => open(b)).toThrow()
-    const invalid = open(repack(Uint8Array.of(255)))
-    expect(() => invalid.reading).toThrow(/^encryption failed$/)
-    expect(() => invalid.check(signer)).toThrow(/^encryption failed$/)
     for (const text of ['\ufeff' + snack.text, snack.text + ' ', 'x'.repeat(65536)]) {
       expect(open(repack(text)).reading).toMatchObject({ state: 'wrong', line: 'text', text })
     }
     const extra = snack.text.replace('{"body"', '{"a":1,"body"')
     expect(open(repack(extra)).reading).toMatchObject({ state: 'right', text: extra })
     const wrongDomain = repack(snack.text, undefined, 'device')
-    expect(open(wrongDomain).check({ ...signer, as: 'person' })).toBeUndefined()
+    expect(open(wrongDomain).check({ ...signer, as: 'person' }).signatureFits).toBe(false)
     expect(open(repack('{"form":2}')).reading.state).toBe('newer')
+  })
+  it('keeps invalid UTF-8 as wrong without inventing text or interrupting a list', () => {
+    const data = s.from_string(snack.text)
+    data[data.indexOf('P'.charCodeAt(0))] = 255
+    // Replacing the bad byte would produce an otherwise valid entry.
+    expect(readEntry(new TextDecoder().decode(data), {}).state).toBe('right')
+    const copies = [open(), open(repack(data)), open()]
+    expect(copies.map((c) => c.reading.state)).toEqual(['right', 'wrong', 'right'])
+    expect(copies.map((c) => c.check(signer).state)).toEqual(['right', 'wrong', 'right'])
+    for (const signature of [undefined, '00'.repeat(64)]) {
+      const copy = open(repack(data, signature))
+      const result = copy.check(signer)
+      expect(result.signatureFits).toBe(signature === undefined)
+      expect(result.writerFits).toBeUndefined()
+      for (const reading of [copy.reading, result]) {
+        expect(reading).toMatchObject({ state: 'wrong', line: 'text' })
+        expect(reading.text).toBeUndefined()
+        expectTypeOf(reading.text).toEqualTypeOf<string | undefined>()
+        expect(reading).not.toHaveProperty('entry')
+      }
+    }
+  })
+  it('reports the person signature separately from the writer on the label', () => {
+    const record = v.entries[0]!
+    const altered = s.to_hex(flip(bytes(record.signature)))
+    for (const writerFits of [true, false]) {
+      const l = { ...labelFor(record), device: writerFits ? device : person }
+      for (const signatureFits of [true, false]) {
+        const b = repack(record.text, signatureFits ? record.signature : altered, 'device', l)
+        const result = open(b, l).check(owner)
+        expect(result).toMatchObject({
+          signatureFits,
+          writerFits,
+          state: 'right',
+          raw: { body: { key: phonePublic } },
+        })
+        if (result.signatureFits && result.writerFits) {
+          expectTypeOf(result).toExtend<Reading>()
+          expect(result).toHaveProperty('entry', read(record.text))
+        } else {
+          expectTypeOf(result).not.toExtend<Reading>()
+          expect(result).not.toHaveProperty('entry')
+        }
+      }
+    }
   })
   it('locks the original bytes again without a seed, even for disputed or unreadable copies', () => {
     const next = { ...current, id: person, key: lock.newKey() }
@@ -238,7 +303,7 @@ describe.each([
     const original = { ...label }
     const copy = open(box, original)
     original.id = person
-    expect(copy.check(signer)?.state).toBe('right')
+    expect(copy.check(signer).state).toBe('right')
     for (const [key, l] of [
       [next, label],
       [next, { ...changed, device: person }],
@@ -268,7 +333,12 @@ describe.each([
       const back = open(again, changed, next)
       expect(back.person).toBe(opened.person)
       expect(back.signature).toBe(opened.signature)
-      if (b === box) expect(back.check(signer)).toEqual(readEntry(snack.text, {}))
+      if (b === box)
+        expect(back.check(signer)).toEqual({
+          ...readEntry(snack.text, {}),
+          signatureFits: true,
+          writerFits: true,
+        })
     }
   })
   it('rejects malformed label fields before they become part of a line', () => {

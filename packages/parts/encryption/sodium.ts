@@ -249,32 +249,40 @@ async function encryption(random: Random): Promise<Encryption> {
         const sig = data.subarray(0, 64)
         const person = s.to_hex(data.subarray(64, 80))
         const text = data.subarray(80)
-        const read = () => readEntry(decode(text), features)
-        // Only the private bytes survive a check or a change of key. A preview may be edited.
+        const read = () => {
+          let value
+          try {
+            value = decode(text)
+          } catch {
+            return { state: 'wrong', line: 'text' } as const
+          }
+          return readEntry(value, features)
+        }
+        const preview = (r: ReturnType<typeof read> & { entry?: unknown }) => {
+          const { entry: _entry, ...rest } = r
+          return rest
+        }
         return {
           person,
           signature: s.to_hex(sig),
           get reading() {
-            return attempt(() => {
-              const r = read()
-              if (r.state !== 'right') return r
-              const { entry: _entry, ...preview } = r
-              return preview
-            })
+            return attempt(() => preview(read()))
           },
           check: (signer) =>
             attempt(() => {
               const message = signed(l, person, signer.as, text)
-              if (
-                person !== signer.person ||
-                !s.crypto_sign_verify_detached(sig, message, key(signer.public))
-              )
-                return
+              const fits = s.crypto_sign_verify_detached(sig, message, key(signer.public))
+              const valid = person === signer.person && fits
               const r = read()
-              if (r.raw && (r.raw.kind === 'device') !== (signer.as === 'person')) return
+              if (!('text' in r)) return { ...r, signatureFits: valid, writerFits: undefined }
               const by = r.raw?.by
-              if (typeof by === 'string' && /^[a-f0-9]{32}$/.test(by) && by !== l.device) return
-              return r
+              const writerFits =
+                typeof by === 'string' && /^[a-f0-9]{32}$/.test(by) ? by === l.device : undefined
+              const device = r.raw?.kind === 'device'
+              const signatureFits = valid && (!r.raw || device === (signer.as === 'person'))
+              if (!signatureFits) return { ...preview(r), signatureFits, writerFits }
+              if (!writerFits) return { ...preview(r), signatureFits, writerFits }
+              return { ...r, signatureFits, writerFits }
             }),
           relock: (next, other) =>
             attempt(() => {

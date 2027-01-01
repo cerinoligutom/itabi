@@ -25,20 +25,24 @@ export type Label = Named & {
 export type Seen = { sender: string; place: number; print: string }
 export type Locked = { form: 1; nonce: Uint8Array; locked: Uint8Array }
 
-// Here person is the signing key ID. The user-key and ring locks instead use the sign-up ID.
-// The caller supplies the trusted key and its role. Choosing it from records belongs to #25.
+// #25 supplies the trusted signer. Here person is the ID of the signing key.
 type Signer = { person: string; as: 'person' | 'device' }
-/** The preview omits the entry even when the core says it is right. Only check can return it. */
+type Preview = Omit<Reading, 'entry' | 'text'> & { readonly line?: Line; readonly text?: string }
+type Check<F extends Kinds> =
+  | (Reading<F> & { readonly signatureFits: true; readonly writerFits: true })
+  | (Preview & { readonly signatureFits: false; readonly writerFits: boolean | undefined })
+  | (Preview & { readonly signatureFits: true; readonly writerFits: false | undefined })
 export type Copy<F extends Kinds = {}> = {
   readonly person: string
   readonly signature: string
-  /** Strict UTF-8. Unreadable bytes can still be locked again. */
-  readonly reading: Omit<Reading<F>, 'entry'> & { readonly line?: Line }
-  /** Undefined for a mismatched key, signature, readable kind or writer. Roles are checked separately. */
-  check(signer: Signer & { public: string }): Reading<F> | undefined
-  /** Keep the book, entry ID and writer. The series, number and book key may change. */
+  /** No entry here. Invalid UTF-8 gives wrong without text. A failing feature reader can throw. */
+  readonly reading: Preview
+  /** Missing or invalid by leaves writerFits undefined. A malformed signer or failing reader can throw. */
+  check(signer: Signer & { public: string }): Check<F>
+  /** Throws for a changed book, entry ID or writer, a mismatched key ID or a failed lock. */
   relock(current: Current, label: Label): Locked
 }
+/** Invalid inputs and library failures throw only "encryption failed". */
 export interface Encryption {
   newKey(): string
   publicKey(seed: string): string
