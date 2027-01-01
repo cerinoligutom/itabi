@@ -2,7 +2,7 @@
 
 - **Date:** 2027-01-01
 - **Issue:** #10
-- **Status:** proposed
+- **Status:** approved
 
 The decision and its reasons take about five minutes to read. Its costs and what else was looked at follow. Everything from [1. The text](#1-the-text) on is for whoever builds it: every field, the lock, what comes later, and ten made-up entries.
 
