@@ -1,7 +1,7 @@
 import s from 'libsodium-wrappers-sumo'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
-import { readEntry } from '../../core/index.ts'
+import { readEntry, type Reading } from '../../core/index.ts'
 import { forTests, forWeb, type Label, type Locked, type Ring } from './index.ts'
 import v from './vectors/section-8.json'
 
@@ -22,6 +22,12 @@ const labelFor = ({ id, number }: { id: string; number: number }): Label => ({
 const snack = v.entries[5]!
 const label = labelFor(snack)
 const signer = { person: signing.id, as: 'device', seed: phoneSeed, public: phonePublic } as const
+const owner = {
+  person: signing.id,
+  as: 'person',
+  seed: signing.seed!,
+  public: signing.public,
+} as const
 let draw = 0
 const test = await forTests((n) => new Uint8Array(n).fill(++draw))
 const web = await forWeb()
@@ -71,7 +77,7 @@ describe.each([
   ['web', web],
   ['tests', test],
 ] as const)('%s', (_, lock) => {
-  const open = (b = box, l = label, key = current) => lock.open(key, l, signer, b, {})
+  const open = (b = box, l = label, key = current) => lock.open(key, l, b, {})
   it('makes fresh keys and derives each public key from its seed', () => {
     expect(lock.newKey()).toMatch(/^[a-f0-9]{64}$/)
     expect(lock.newKey()).not.toBe(lock.newKey())
@@ -87,28 +93,19 @@ describe.each([
       const seen = { sender: device, place: sample.place, print: sample.seen }
       expect(lock.signNote(l, seen, phoneSeed)).toBe(sample.note)
       lock.checkNote(l, seen, sample.note, phonePublic)
-      const who =
-        sample.number === 1
-          ? {
-              as: 'person' as const,
-              person: signing.id,
-              seed: signing.seed!,
-              public: signing.public,
-            }
-          : signer
+      const who = sample.number === 1 ? owner : signer
       // The fifth kind belongs to the categories feature. Read it as an older app would.
       const b =
         sample.number === 5
           ? repack(sample.text, sample.signature, 'entry', l)
           : lock.lock(current, l, who, read(sample.text), {})
-      const { reading, signature } = lock.open(current, l, who, b, {})
-      expect(signature).toBe(sample.signature)
+      const copy = open(b, l)
+      const reading = copy.check(who)!
+      expect(copy.signature).toBe(sample.signature)
       expect(reading.text).toBe(sample.text)
       expect(reading.state).toBe(sample.number === 5 ? 'unknown' : 'right')
       expect(b.locked.length).toBe([7, 8].includes(l.number) ? 1040 : 528)
-      expect(() =>
-        lock.open(current, l, { ...who, as: who.as === 'person' ? 'device' : 'person' }, b, {}),
-      ).toThrow()
+      expect(copy.check({ ...who, as: who.as === 'person' ? 'device' : 'person' })).toBeUndefined()
     }
   })
   it('binds the note to its sender, place, print, key and label, but omits the key from the list', () => {
@@ -144,12 +141,71 @@ describe.each([
     expect(() => open({ ...box, nonce: flip(box.nonce) })).toThrow()
     expect(() => open({ ...box, locked: flip(box.locked) })).toThrow()
     for (const change of [{ person }, { public: signing.public }]) {
-      expect(() => lock.open(current, label, { ...signer, ...change }, box, {})).toThrow()
+      expect(open().check({ ...signer, ...change })).toBeUndefined()
     }
     expect(() => lock.lock(current, label, signer, read(v.entries[0]!.text), {})).toThrow()
-    expect(() =>
-      lock.lock(current, { ...label, device: person }, signer, read(snack.text), {}),
-    ).toThrow()
+  })
+  it('refuses to write a label for a different writer, book or book key', () => {
+    for (const change of [{ device: person }, { book: person }, { key: person }]) {
+      expect(() =>
+        lock.lock(current, { ...label, ...change }, signer, read(snack.text), {}),
+      ).toThrow()
+    }
+  })
+  it('withholds an entry until checked, even when its text is right', () => {
+    const copy = open()
+    expect(copy.person).toBe(signing.id)
+    expect(copy.reading.state).toBe('right')
+    expect(copy.reading).not.toHaveProperty('entry')
+    expectTypeOf(copy.reading).not.toExtend<Reading>()
+    expectTypeOf(copy.reading).not.toHaveProperty('entry')
+    if (copy.reading.raw) Object.assign(copy.reading.raw, { by: person })
+    const checked = copy.check(signer)
+    expectTypeOf(checked).toEqualTypeOf<Reading | undefined>()
+    expect(checked).toMatchObject({ state: 'right', entry: read(snack.text) })
+    const bad = open(repack(snack.text, '00'.repeat(64)))
+    expect(bad.reading.state).toBe('right')
+    expect(bad.reading).not.toHaveProperty('entry')
+    expect(bad.check(signer)).toBeUndefined()
+  })
+  it('keeps newer forms, unknown signers and missing features visible before checking', () => {
+    const text = v.entries[0]!.text.replace('"form":1', '"form":2')
+    const copy = open(repack(text, undefined, 'device', label, owner.seed))
+    expect(copy.reading).toEqual({ state: 'newer', text })
+    expect(copy.check(owner)).toEqual(copy.reading)
+    expect(copy.check(signer)).toBeUndefined()
+    for (const original of [text, snack.text]) {
+      const unknown = open(
+        repack(original, '00'.repeat(64), 'entry', label, phoneSeed, 512, person),
+      )
+      expect(unknown.person).toBe(person)
+      expect(unknown.reading.state).toBe(original === text ? 'newer' : 'right')
+      expect(unknown.check({ ...signer, person })).toBeUndefined()
+    }
+    const missing = snack.text.replace('"written":', '"must":["future"],"written":')
+    expect(open(repack(missing)).reading.state).toBe('missing')
+  })
+  it('leaves length and depth to the core and accepts changed padding', () => {
+    const large = JSON.stringify({ a: 'x'.repeat(65529) })
+    for (const text of [large, large + large]) {
+      const copy = open(repack(text))
+      expect(copy.reading).toEqual({ state: 'wrong', line: 'text', text })
+      expect(copy.check(signer)).toEqual(copy.reading)
+    }
+    const deep = v.entries[0]!.text.replace(
+      '"body":{',
+      '"body":{"a":' + '['.repeat(17) + ']'.repeat(17) + ',',
+    )
+    const record = open(repack(deep, undefined, 'device', label, owner.seed))
+    expect(record.check(owner)).toEqual({ state: 'wrong', line: 'text', text: deep })
+    const full = snack.text.replace(
+      '{"body"',
+      '{"a":"' + 'x'.repeat(65536 - s.from_string(snack.text).length - 7) + '","body"',
+    )
+    expect(s.from_string(full)).toHaveLength(65536)
+    const largerBlock = repack(full, undefined, 'entry', label, phoneSeed, 1024)
+    expect(largerBlock.locked.length).toBeGreaterThan(66064)
+    expect(open(largerBlock).check(signer)).toMatchObject({ state: 'right', text: full })
   })
   it('checks the original bytes and domain even when the outer lock is valid', () => {
     for (const b of [
@@ -158,22 +214,62 @@ describe.each([
       repack(snack.text + ' ', snack.signature),
       repack(snack.text, undefined, 'device'),
       repack(snack.text.replace(device, person)),
-      repack(Uint8Array.of(255)),
-      repack('x'.repeat(65537)),
-      pack(new Uint8Array(512)),
-      pack(s.pad(new Uint8Array(79), 512)),
+      repack(v.entries[0]!.text),
     ]) {
-      expect(() => open(b)).toThrow()
+      expect(open(b).check(signer)).toBeUndefined()
     }
+    for (const b of [pack(new Uint8Array(512)), pack(s.pad(new Uint8Array(79), 512))])
+      expect(() => open(b)).toThrow()
+    const invalid = open(repack(Uint8Array.of(255)))
+    expect(() => invalid.reading).toThrow(/^encryption failed$/)
+    expect(() => invalid.check(signer)).toThrow(/^encryption failed$/)
     for (const text of ['\ufeff' + snack.text, snack.text + ' ', 'x'.repeat(65536)]) {
       expect(open(repack(text)).reading).toMatchObject({ state: 'wrong', line: 'text', text })
     }
     const extra = snack.text.replace('{"body"', '{"a":1,"body"')
     expect(open(repack(extra)).reading).toMatchObject({ state: 'right', text: extra })
     const wrongDomain = repack(snack.text, undefined, 'device')
-    expect(() => lock.open(current, label, { ...signer, as: 'person' }, wrongDomain, {})).toThrow()
-    expect(() => open(repack(v.entries[0]!.text))).toThrow()
+    expect(open(wrongDomain).check({ ...signer, as: 'person' })).toBeUndefined()
     expect(open(repack('{"form":2}')).reading.state).toBe('newer')
+  })
+  it('locks the original bytes again without a seed, even for disputed or unreadable copies', () => {
+    const next = { ...current, id: person, key: lock.newKey() }
+    const changed = { ...label, key: next.id, series: signing.id, number: 1 }
+    const original = { ...label }
+    const copy = open(box, original)
+    original.id = person
+    expect(copy.check(signer)?.state).toBe('right')
+    for (const [key, l] of [
+      [next, label],
+      [next, { ...changed, device: person }],
+      [next, { ...changed, id: person }],
+      [
+        { ...next, book: person },
+        { ...changed, book: person },
+      ],
+      [current, changed],
+    ] as const)
+      expect(() => copy.relock(key, l)).toThrow()
+    for (const b of [
+      box,
+      repack('{"form":2}', '00'.repeat(64), 'entry', label, phoneSeed, 1024, person),
+      repack('x'.repeat(100000)),
+      repack(snack.text + ' '),
+      repack('\ufeff' + snack.text),
+      repack(snack.text.replace(device, person)),
+      repack(snack.text.replace('"expense"', '"future"')),
+      repack(snack.text.replace('"written":', '"must":["future"],"written":')),
+      repack(Uint8Array.of(255)),
+    ]) {
+      const opened = open(b)
+      const again = opened.relock(next, changed)
+      expect(again.nonce).not.toEqual(opened.relock(next, changed).nonce)
+      expect(contents(again, changed, next.key)).toEqual(contents(b, label, current.key))
+      const back = open(again, changed, next)
+      expect(back.person).toBe(opened.person)
+      expect(back.signature).toBe(opened.signature)
+      if (b === box) expect(back.check(signer)).toEqual(readEntry(snack.text, {}))
+    }
   })
   it('rejects malformed label fields before they become part of a line', () => {
     for (const change of [
@@ -273,6 +369,35 @@ describe.each([
       ),
     ).toThrow()
   })
+  it('checks the ring form and book order independently of repeated IDs', () => {
+    const first = { id: '0'.repeat(32), keys: [{ id: device, key: phoneSeed }] }
+    expect(() => lock.lockRing(user, { ...ring, form: 2 as 1 }, undefined)).toThrow()
+    expect(() => lock.lockRing(user, { ...ring, books: [book, first] }, undefined)).toThrow()
+    expect(() => lock.lockRing(user, { ...ring, books: [first, book] }, undefined)).not.toThrow()
+  })
+  it('compares the inside of an authenticated ring to its line and canonical text', () => {
+    const text = JSON.stringify(ring)
+    const incoming = (body: string) => {
+      const nonce = s.randombytes_buf(24)
+      const data = s.pad(s.from_string(body), 512)
+      const cipher = s.crypto_aead_xchacha20poly1305_ietf_encrypt(
+        data,
+        `itabi ring 1 ${person} 1`,
+        null,
+        nonce,
+        bytes(user),
+      )
+      return lock.openRing(user, person, 1, new Uint8Array([...nonce, ...cipher]), undefined)
+    }
+    expect(incoming(text)).toEqual(ring)
+    for (const bad of [
+      text.replace('"number":1', '"number":2'),
+      text.replace(person, device),
+      text + ' ',
+    ]) {
+      expect(() => incoming(bad)).toThrow()
+    }
+  })
   it('checks even a newer ring against old public keys and book keys when opening', () => {
     const prior = { id: signing.id, public: signing.public }
     const next = { id: device, public: phonePublic, seed: phoneSeed }
@@ -284,8 +409,11 @@ describe.each([
     const valid = extend([prior, next])
     const locked = lock.lockRing(user, valid, ring)
     expect(lock.openRing(user, person, 2, locked, ring)).toEqual(valid)
+    const otherPerson = { ...ring, person: { ...ring.person, id: device } }
+    expect(() => lock.openRing(user, person, 2, locked, otherPerson)).toThrow()
     for (const changed of [
       extend([{ ...prior, public: phonePublic }, next]),
+      extend([{ ...prior, id: series }, next]),
       extend([next]),
       { ...valid, books: [] },
       { ...valid, books: [{ ...book, keys: [{ ...book.keys[0]!, key: user }] }] },
@@ -315,6 +443,8 @@ describe.each([
       }
       for (const run of [
         () => open(box, bad),
+        () => open().relock(current, bad),
+        () => open().check({ ...signer, public: v.password }),
         () => open(box, label, { ...current, key: v.password }),
         () => lock.recovery(user),
         () => lock.password(snack.text, settings, { memoryMiB: 256, passes: 3 }),
@@ -329,6 +459,17 @@ describe.each([
 })
 
 // Independently assemble incoming cases that a local writer would never produce.
+function contents(b: Locked, l: Label, key: string) {
+  const line = `itabi lock 1 ${l.book} ${l.id} ${l.device} ${l.series} ${l.number} ${l.key}`
+  const data = s.crypto_aead_xchacha20poly1305_ietf_decrypt(
+    null,
+    b.locked,
+    line,
+    b.nonce,
+    bytes(key),
+  )
+  return s.unpad(data, data.length)
+}
 function pack(data: Uint8Array, line = sixth.label): Locked {
   const nonce = s.randombytes_buf(24)
   const locked = s.crypto_aead_xchacha20poly1305_ietf_encrypt(
@@ -340,16 +481,24 @@ function pack(data: Uint8Array, line = sixth.label): Locked {
   )
   return { form: 1, nonce, locked }
 }
-function repack(input: string | Uint8Array, signature?: string, domain = 'entry', l = label) {
+function repack(
+  input: string | Uint8Array,
+  signature?: string,
+  domain = 'entry',
+  l = label,
+  seed = phoneSeed,
+  block = 512,
+  personKey = signing.id,
+) {
   const text = typeof input === 'string' ? s.from_string(input) : input
-  const prefix = s.from_string(`itabi ${domain} 1 ${l.book} ${l.id} ${signing.id}\n`)
+  const prefix = s.from_string(`itabi ${domain} 1 ${l.book} ${l.id} ${personKey}\n`)
   const sig =
     signature === undefined
       ? s.crypto_sign_detached(
           new Uint8Array([...prefix, ...text]),
-          s.crypto_sign_seed_keypair(bytes(phoneSeed)).privateKey,
+          s.crypto_sign_seed_keypair(bytes(seed)).privateKey,
         )
       : bytes(signature)
-  const data = s.pad(new Uint8Array([...sig, ...bytes(signing.id), ...text]), 512)
+  const data = s.pad(new Uint8Array([...sig, ...bytes(personKey), ...text]), block)
   return pack(data, `itabi lock 1 ${l.book} ${l.id} ${l.device} ${l.series} ${l.number} ${l.key}`)
 }

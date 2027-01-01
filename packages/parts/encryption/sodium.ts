@@ -2,17 +2,7 @@ import s from 'libsodium-wrappers-sumo'
 
 import { readEntry, writeEntry, type Random } from '../../core/index.ts'
 import { canonical } from '../../core/json.ts'
-import type {
-  Current,
-  Encryption,
-  Keys,
-  Label,
-  Locked,
-  Password,
-  Ring,
-  Seen,
-  Settings,
-} from './index.ts'
+import type { Current, Encryption, Keys, Label, Password, Ring, Seen, Settings } from './index.ts'
 
 function requireValid(ok: boolean) {
   if (!ok) throw Error('encryption failed')
@@ -162,14 +152,9 @@ function decrypt(data: Uint8Array, line: string, k: string, nonce: Uint8Array, p
   return padded ? s.unpad(plain, plain.length) : plain
 }
 
-// Keep the original bytes separate from signature checks. A replacement list (#26)
-// will need even the copies that fail those checks. Only open() returns an entry.
-function unpack(current: Current, l: Label, b: Locked) {
+function lockLine(current: Current, l: Label) {
   requireValid(l.book === current.book && l.key === current.id)
-  requireValid(b.form === 1 && b.locked.length <= 66_064)
-  const data = decrypt(b.locked, `itabi lock 1 ${label(l)}`, current.key, b.nonce)
-  requireValid(data.length >= 80 && data.length <= 80 + 65_536)
-  return { sig: data.slice(0, 64), person: s.to_hex(data.slice(64, 80)), text: data.slice(80) }
+  return `itabi lock 1 ${label(l)}`
 }
 
 async function encryption(random: Random): Promise<Encryption> {
@@ -189,6 +174,8 @@ async function encryption(random: Random): Promise<Encryption> {
     return { form: 1 as const, nonce, locked }
   }
   const wrap = (b: ReturnType<typeof seal>) => join(b.nonce, b.locked)
+  const sealCopy = (current: Current, l: Label, data: Uint8Array) =>
+    seal(s.pad(data, 512), lockLine(current, l), current.key)
   return {
     newKey: () => attempt(() => s.to_hex(fresh(32))),
     publicKey: (seed) => attempt(() => s.to_hex(pair(seed).publicKey)),
@@ -244,35 +231,57 @@ async function encryption(random: Random): Promise<Encryption> {
       }),
     lock: (current, l, signer, entry, features) =>
       attempt(() => {
-        requireValid(l.book === current.book && l.key === current.id && entry.by === l.device)
+        requireValid(entry.by === l.device)
         requireValid((entry.kind === 'device') === (signer.as === 'person'))
         const text = s.from_string(writeEntry(entry, features))
         const sig = s.crypto_sign_detached(
           signed(l, signer.person, signer.as, text),
           pair(signer.seed).privateKey,
         )
-        return seal(
-          s.pad(join(sig, s.from_hex(signer.person), text), 512),
-          `itabi lock 1 ${label(l)}`,
-          current.key,
-        )
+        return sealCopy(current, l, join(sig, s.from_hex(signer.person), text))
       }),
-    open: (current, l, signer, b, features) =>
+    open: (current, label, b, features) =>
       attempt(() => {
-        const { sig, person, text } = unpack(current, l, b)
-        requireValid(person === signer.person)
-        requireValid(
-          s.crypto_sign_verify_detached(
-            sig,
-            signed(l, person, signer.as, text),
-            key(signer.public),
-          ),
-        )
-        const reading = readEntry(decode(text), features)
-        requireValid((reading.raw?.kind === 'device') === (signer.as === 'person'))
-        const by = reading.raw?.by
-        if (typeof by === 'string' && /^[a-f0-9]{32}$/.test(by)) requireValid(by === l.device)
-        return { reading, signature: s.to_hex(sig) }
+        const l = { ...label }
+        requireValid(b.form === 1)
+        const data = decrypt(b.locked, lockLine(current, l), current.key, b.nonce)
+        requireValid(data.length >= 80)
+        const sig = data.subarray(0, 64)
+        const person = s.to_hex(data.subarray(64, 80))
+        const text = data.subarray(80)
+        const read = () => readEntry(decode(text), features)
+        // Only the private bytes survive a check or a change of key. A preview may be edited.
+        return {
+          person,
+          signature: s.to_hex(sig),
+          get reading() {
+            return attempt(() => {
+              const r = read()
+              if (r.state !== 'right') return r
+              const { entry: _entry, ...preview } = r
+              return preview
+            })
+          },
+          check: (signer) =>
+            attempt(() => {
+              const message = signed(l, person, signer.as, text)
+              if (
+                person !== signer.person ||
+                !s.crypto_sign_verify_detached(sig, message, key(signer.public))
+              )
+                return
+              const r = read()
+              if (r.raw && (r.raw.kind === 'device') !== (signer.as === 'person')) return
+              const by = r.raw?.by
+              if (typeof by === 'string' && /^[a-f0-9]{32}$/.test(by) && by !== l.device) return
+              return r
+            }),
+          relock: (next, other) =>
+            attempt(() => {
+              requireValid(other.book === l.book && other.id === l.id && other.device === l.device)
+              return sealCopy(next, other, data)
+            }),
+        }
       }),
     fingerprint: (before, l) =>
       attempt(() => s.to_hex(hash(`itabi list 1 ${hex(before)} ${fields(l)}`))),
