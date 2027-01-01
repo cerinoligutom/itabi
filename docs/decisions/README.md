@@ -5,3 +5,4 @@ What was decided after the first commit, one file each, with its number first. W
 `docs/how-we-work.md` says when a record is needed and who approves it.
 
 A trial line in a guarded folder.
+A second trial line, after the sign-off and the approval.
