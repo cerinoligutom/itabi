@@ -435,7 +435,51 @@ describe('a correction', () => {
   test('names the line that stands first in the table', () => {
     expect(fix({ alike: [], account: GONE, day: 'x' })).toMatchObject(wrong('day'))
     expect(fix({ alike: [], account: GONE })).toMatchObject(wrong('absent'))
-    expect(fix({ alike: [], account: GONE }, { day: Z })).toMatchObject(wrong('later'))
+  })
+
+  test('names something later before any other line, even one that stands above it, in any order of arrival', () => {
+    const wrongParts = [
+      ...[
+        { amount: money(-1) },
+        { day: 'x' },
+        { name: '' },
+        { account: 'x' },
+        { alike: [CASH, PESO] },
+      ],
+      ...[{ account: GONE }, { alike: [] }, { day: null }],
+    ]
+    const later = expense({}, 30)
+    const reasons = (text: string, of: string) => {
+      const all = [...Object.entries(BASE), [X, text], [Y, of], [Z, later]] as const
+      return [all, all.toReversed()].map((texts) => check(texts as [string, string][]).get(X))
+    }
+    for (const set of wrongParts) {
+      for (const [text, of] of [
+        // What it corrects is itself later, and counts
+        [correct(Y, set, {}, 5), expense({}, 6)],
+        [correct(Y, set, { day: Z }), expense()],
+        [correct(Y, { ...set, category: Z }), expense()],
+        [correct(Y, set, { day: X }), expense()],
+      ] as const) {
+        for (const reading of reasons(text, of)) expect(reading).toMatchObject(wrong('later'))
+      }
+      for (const reading of reasons(correct(Y, set), expense())) {
+        expect(reading).toMatchObject({ state: 'wrong' })
+        expect(reading).not.toMatchObject(wrong('later'))
+      }
+    }
+    // The name can stand in the very value that is wrong
+    const fee = { amount: money(-1), category: Z }
+    for (const [text, of] of [
+      [correct(Y, { amount: money(-1, Z) }), expense()],
+      [correct(Y, { fee }), transfer()],
+    ] as const) {
+      for (const reading of reasons(text, of)) expect(reading).toMatchObject(wrong('later'))
+    }
+    // But not under a part of something that is no name
+    for (const reading of reasons(correct(Y, { account: { any: Z } }), expense())) {
+      expect(reading).toMatchObject(wrong('part'))
+    }
   })
 
   test('may leave parts that only go wrong together', () => {
@@ -500,8 +544,56 @@ describe('a correction', () => {
     expect(main(null)).toMatchObject(counts)
     for (const other of [GONE, CASH, BOOK]) expect(main(other)).toMatchObject(wrong('absent'))
     for (const other of [7, 'PHP', [YEN]]) expect(main(other)).toMatchObject(wrong('part'))
+    for (const later of [YEN, X]) {
+      const reading = inBook(X, correct(BOOK, { main: later }, {}, 1))
+      expect(reading).toMatchObject(wrong('later'))
+    }
     // Only the book has that part
     expect(inBook(X, correct(CASH, { main: 7 }))).toMatchObject(counts)
+  })
+})
+
+describe('an entry with the ID of the book', () => {
+  const others = [
+    write('currency', { code: 'A', decimals: 2, symbol: 'A' }, 30),
+    write('account', { balance: money(5), name: 'A', type: 'hand' }, 30),
+    write('plan', {}, 30),
+    write('account', { balance: money(5), name: 'A', type: 'hand' }, 7),
+    expense({ day: 'x' }, 30),
+  ]
+  test('takes nothing from a correction of the book', () => {
+    for (const other of others) {
+      const main = (held: string) => inBook(X, correct(BOOK, { main: held }), { [BOOK]: other })
+      expect(main(YEN)).toMatchObject({
+        ...counts,
+        entry: { body: { of: BOOK, set: { main: YEN } } },
+      })
+      expect(main(CASH)).toMatchObject(wrong('absent'))
+    }
+    // What else it names is still looked at, and there that ID is the one of the entry
+    const later = {
+      [BOOK]: others[0],
+      [Y]: write('currency', { code: 'B', decimals: 2, symbol: 'B' }, 30),
+    }
+    for (const name of [Y, BOOK, X]) {
+      expect(inBook(X, correct(BOOK, { main: name }), later)).toMatchObject(wrong('later'))
+      expect(inBook(X, correct(BOOK, {}, { main: name }), later)).toMatchObject(wrong('later'))
+    }
+  })
+
+  test('can itself be a correction of the book', () => {
+    expect(inBook(BOOK, correct(BOOK, { main: YEN }))).toMatchObject(counts)
+    expect(inBook(BOOK, correct(BOOK, {}, { main: BOOK }))).toMatchObject(wrong('later'))
+  })
+
+  test('is found by its ID wherever else an entry is named', () => {
+    const account = { [BOOK]: others[3] }
+    expect(inBook(X, expense({ account: BOOK }), account)).toMatchObject(counts)
+    const removal = write('remove', { of: BOOK, saw: [BOOK], stays: GONE }, 20)
+    expect(inBook(X, removal, account)).toMatchObject(wrong('removal'))
+    expect(inBook(X, write('putback', { of: BOOK }, 20), { [BOOK]: others[2] })).toMatchObject(
+      wrong('later'),
+    )
   })
 })
 
@@ -667,7 +759,7 @@ describe('any order of arrival', () => {
   test('and whatever comes, the check does not fail', async () => {
     await fc.assert(
       fc.property(
-        fc.constantFrom(CASH, CAKES, Y, BOOK),
+        fc.constantFrom(CASH, CAKES, Y, Z, BOOK),
         fc.dictionary(fc.constantFrom(...EVERY), fc.jsonValue()),
         (of, parts) => {
           // Half a character or a fraction has no text, so those fall away here
@@ -677,7 +769,8 @@ describe('any order of arrival', () => {
           } catch {
             return
           }
-          expect(inBook(X, text, { [Y]: transfer() }).text).toBe(text)
+          const others = { [Y]: transfer(), [Z]: correct(Y, {}, {}, 15) }
+          expect(inBook(X, text, others).text).toBe(text)
         },
       ),
       { numRuns: 2000 },
@@ -691,6 +784,7 @@ describe('any order of arrival', () => {
     'near',
     'parent',
     'type',
+    'was',
     '__proto__',
     'length',
   ]

@@ -26,7 +26,7 @@ const order = (a: Written, one: EntryId, b: Written, other: EntryId): number =>
 /** Says whether a name holds. `called` is what it has to lead to, if not to just any entry */
 type Keep = (name: EntryId, called: string | undefined) => boolean
 
-// Shows `keep` every name in a value that has passed its description, and leaves out those that do not hold
+// Shows `keep` every name in a value, and leaves out those that do not hold. Of one that is wrong, only the names matter
 const sift = (as: unknown, held: unknown, keep: Keep): unknown => {
   if (as instanceof z.ZodOptional) return held === undefined ? held : sift(as.unwrap(), held, keep)
   if (as instanceof z.ZodObject && isRecord(held)) {
@@ -38,8 +38,8 @@ const sift = (as: unknown, held: unknown, keep: Keep): unknown => {
   }
   if (typeof as !== 'object' || as === null || !('called' in as)) return held
   const called = as.called as string | undefined
-  // `was` has a name under each of its parts
-  const names = (isRecord(held) ? Object.values(held) : [held]) as EntryId[]
+  // Only `was` is one of a kind: it has a name under each of its parts
+  const names = (as instanceof z.ZodCustom ? Object.values(held as object) : [held]) as EntryId[]
   return names.map((name) => keep(name, called)).every(Boolean) ? held : undefined
 }
 
@@ -84,11 +84,13 @@ export const checkBook = <Features extends Kinds>(
       return false
     }
 
-    let body = sift(kinds[entry.kind], entry.body, keep)
+    // In the `of` of a correction, the ID of the book means the book, even if an entry has the same one
+    const ofBook = entry.kind === 'correct' && entry.body.of === book
+    let body = sift(kinds[entry.kind], ofBook ? { was: entry.body.was } : entry.body, keep)
     if (entry.kind === 'correct') {
       const { of, set } = entry.body
-      const target = counting(of)
-      const as: Kinds[string] | undefined = of === book ? BOOK : target && kinds[target.kind]
+      const target = ofBook ? undefined : counting(of)
+      const as: Kinds[string] | undefined = ofBook ? BOOK : target && kinds[target.kind]
       const currency =
         target?.kind === 'account'
           ? target.body.balance.currency
@@ -103,6 +105,8 @@ export const checkBook = <Features extends Kinds>(
         const result = check<unknown>(inside as z.ZodType, value)
         if ('line' in result) {
           lines.push(result.line)
+          // A wrong value can still name something later
+          sift(inside, value, keep)
           return value
         }
         const { held } = result
@@ -129,7 +133,8 @@ export const checkBook = <Features extends Kinds>(
         lines.push('removal')
     }
 
-    const line = firstLine(lines)
+    // A name of something later comes before all else, even before what stands above it in the table
+    const line = lines.includes('later') ? 'later' : firstLine(lines)
     if (line) return { ...reading, state: 'wrong', line }
     return { ...reading, state: 'counts', entry: { ...entry, body } as typeof entry }
   }
