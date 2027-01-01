@@ -272,8 +272,9 @@ describe('nothing in the packages escapes the check of types', () => {
       'a wrong type in code for the browser and in its test',
       ['sync/a.ts(1,14): error TS2322', 'sync/a.test.ts(3,14): error TS2322'],
       {
-        'packages/parts/sync/a.ts': WRONG,
-        'packages/parts/sync/a.test.ts': `import './a.ts'\n\n${WRONG}`,
+        'packages/parts/sync/a.ts': `${WRONG}export const title = () => document.title\n`,
+        'packages/parts/sync/a.test.ts':
+          "import { title } from './a.ts'\n\nexport const b: number = title()\n",
       },
     ],
     [
