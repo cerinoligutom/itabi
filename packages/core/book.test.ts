@@ -568,6 +568,13 @@ describe('what readEntry() has settled', () => {
     }
   })
 
+  test('decides first, so what an entry is wrong by never changes as more arrives', () => {
+    const text = transfer({ alike: [Y], to: CASH })
+    for (const other of [undefined, expense({}, 11)]) {
+      expect(inBook(X, text, { [Y]: other })).toMatchObject(wrong('transfer'))
+    }
+  })
+
   test('is not changed by the check, so more can arrive', () => {
     const readings = new Map([[X as EntryId, readEntry(expense({ category: CAKES }), features)]])
     const before = structuredClone(readings)
