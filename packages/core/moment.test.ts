@@ -1,0 +1,58 @@
+import * as fc from 'fast-check'
+import { describe, expect, test } from 'vitest'
+
+import { compareMoments, momentOfWriting, type Moment } from './moment.ts'
+
+const zone = 'Asia/Manila'
+const seenAt = (at: number, tick = 0): Moment => ({ at, tick, zone: 'Europe/Berlin' })
+
+describe('the moment of writing', () => {
+  test('is the clock and the zone of the writer', () => {
+    expect(momentOfWriting(1000, zone, [])).toEqual({ at: 1000, tick: 0, zone })
+    expect(momentOfWriting(1000, zone, [seenAt(999, 7)])).toEqual({ at: 1000, tick: 0, zone })
+  })
+
+  test('comes after what was seen when the clock is behind or level', () => {
+    const seen = [seenAt(2000, 1), seenAt(2000, 3), seenAt(1500, 9)]
+    expect(momentOfWriting(1000, zone, seen)).toEqual({ at: 2000, tick: 4, zone })
+    expect(momentOfWriting(2000, zone, seen)).toEqual({ at: 2000, tick: 4, zone })
+  })
+
+  const moment = fc.record({
+    at: fc.integer({ min: 0, max: 50 }),
+    tick: fc.nat(3),
+    zone: fc.constantFrom(zone, 'Europe/Berlin'),
+  })
+
+  test('is strictly after everything seen, and never behind the clock', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 50 }), fc.array(moment), (now, seen) => {
+        const written = momentOfWriting(now, zone, seen)
+        for (const one of seen) expect(compareMoments(written, one)).toBeGreaterThan(0)
+        expect(written.at).toBeGreaterThanOrEqual(now)
+      }),
+    )
+  })
+
+  test('keeps rising on one phone whose clock is set back', async () => {
+    await fc.assert(
+      fc.property(fc.array(fc.integer({ min: 0, max: 50 })), (clock) => {
+        const written: Moment[] = []
+        for (const now of clock) written.push(momentOfWriting(now, zone, written))
+        expect(written.toSorted(compareMoments)).toEqual(written)
+        expect(new Set(written.map(({ at, tick }) => `${at} ${tick}`)).size).toBe(clock.length)
+      }),
+    )
+  })
+
+  test.each([
+    [1.5, zone, []],
+    [Number.NaN, zone, []],
+    [1000, '', []],
+    [1000, zone, [seenAt(Number.NaN)]],
+    [1000, zone, [seenAt(2000, -1)]],
+    [1000, zone, [seenAt(2000, Number.MAX_SAFE_INTEGER)]],
+  ])('is refused for %s in “%s” after %j', (now, where, seen) => {
+    expect(() => momentOfWriting(now, where, seen)).toThrow(RangeError)
+  })
+})
