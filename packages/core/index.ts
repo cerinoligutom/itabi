@@ -1,7 +1,11 @@
 // The way into the core
 export { day, type Day } from './day.ts'
+export { readEntry, writeEntry, type Reading } from './entry.ts'
 export { bookId, deviceId, entryId } from './id.ts'
 export type { BookId, DeviceId, EntryId, Random } from './id.ts'
+export { roleIn, type Entry, type Kinds, type Written } from './kinds.ts'
 export { compareMoments, momentOfWriting, type Moment } from './moment.ts'
 export { add, currency, money, split, type Currency, type Money } from './money.ts'
 export { convert, rate, type Rate } from './rate.ts'
+export * as shapes from './shapes.ts'
+export type { Line } from './shapes.ts'
