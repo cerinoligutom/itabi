@@ -1,3 +1,5 @@
+import { isText } from './text.ts'
+
 /** When something was written. It stands beside the day of an entry, and says nothing about that day */
 export type Moment = {
   /** Milliseconds since 1970 in UTC. Later than the writer's clock if something seen was ahead of it */
@@ -10,7 +12,7 @@ export type Moment = {
 
 const checked = (moment: Moment): Moment => {
   const { at, tick, zone } = moment
-  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(tick) || tick < 0 || !zone) {
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(tick) || tick < 0 || !isText(zone)) {
     throw new RangeError('not a moment')
   }
   return moment
@@ -28,7 +30,10 @@ export const momentOfWriting = (now: number, zone: string, seen: Iterable<Moment
   let latest: Moment | undefined
   for (const one of seen) {
     checked(one)
-    if (!latest || compareMoments(one, latest) > 0) latest = one
+    // Copied, because whatever hands these in may fill the same row again
+    if (!latest || compareMoments(one, latest) > 0) {
+      latest = { at: one.at, tick: one.tick, zone: one.zone }
+    }
   }
   if (!latest || now > latest.at) return written
   return checked({ at: latest.at, tick: latest.tick + 1, zone })

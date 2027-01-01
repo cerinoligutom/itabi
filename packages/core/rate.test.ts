@@ -48,10 +48,15 @@ describe('a rate', () => {
     expect(() => rate(between(usd, php, number))).toThrow(RangeError)
   })
 
-  test('needs a real day and a source', () => {
+  test('needs a real day', () => {
     const good = between(usd, php, '58')
     expect(() => rate({ ...good, day: '2027-02-29' as Rate['day'] })).toThrow(RangeError)
-    expect(() => rate({ ...good, source: '' })).toThrow(RangeError)
+  })
+
+  test.each(['from', 'to', 'source'])('needs its %s, as text', (part) => {
+    for (const bad of ['', undefined, 5, ['USD']]) {
+      expect(() => rate({ ...between(usd, php, '58'), [part]: bad })).toThrow(RangeError)
+    }
   })
 })
 
@@ -124,8 +129,20 @@ describe('converting', () => {
     const dollars = money(100, usd.id)
     expect(() => convert(dollars, php, jpy, between(php, jpy, '2'))).toThrow(TypeError)
     expect(() => convert(dollars, usd, jpy, between(usd, php, '58'))).toThrow(TypeError)
+    // Only what the rate is from is wrong here
+    expect(() => convert(dollars, usd, php, between(jpy, php, '0.4'))).toThrow(TypeError)
     // A rate is never turned around
     expect(() => convert(dollars, usd, php, between(php, usd, '0.5'))).toThrow(TypeError)
+  })
+
+  test('refuses a rate that was never checked', () => {
+    const unsourced = { ...between(usd, php, '58'), source: '' }
+    expect(() => convert(money(100, usd.id), usd, php, unsourced)).toThrow(RangeError)
+  })
+
+  test('refuses an amount that was never checked, even if the result would be exact', () => {
+    const inexact = { minor: Number.MAX_SAFE_INTEGER + 1, currency: usd.id }
+    expect(() => convert(inexact, usd, php, between(usd, php, '0.5'))).toThrow(RangeError)
   })
 
   test('refuses a line that cannot be right', () => {

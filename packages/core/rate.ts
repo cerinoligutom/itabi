@@ -1,5 +1,6 @@
 import { day, type Day } from './day.ts'
 import { checked, currency, money, type Currency, type Money } from './money.ts'
+import { isText } from './text.ts'
 
 /** What one whole unit of `from`, such as one dollar, is worth in units of `to`, on one day */
 export type Rate = {
@@ -18,7 +19,9 @@ export const rate = ({ from, to, value, day: on, source }: Rate): Rate => {
   if (typeof value !== 'string' || !DECIMAL.test(value) || !/[1-9]/.test(value)) {
     throw new RangeError('a rate is decimal text above zero')
   }
-  if (!source) throw new RangeError('a rate has a source')
+  if (!isText(from) || !isText(to) || !isText(source)) {
+    throw new RangeError('a rate has two codes and a source')
+  }
   return { from, to, value, day: day(on), source }
 }
 

@@ -1,3 +1,5 @@
+import { isText } from './text.ts'
+
 /** A line in the book's own list of currencies. Money names the line, never only its code */
 export type Currency = {
   readonly id: string
@@ -7,7 +9,9 @@ export type Currency = {
 }
 
 export const currency = ({ id, code, symbol, decimals }: Currency): Currency => {
-  if (!id || !code || !symbol) throw new RangeError('a currency has an ID, a code and a symbol')
+  if (!isText(id) || !isText(code) || !isText(symbol)) {
+    throw new RangeError('a currency has an ID, a code and a symbol')
+  }
   // 8 reaches the smallest unit of a bitcoin, and amounts stay exact up to about 90 million of it
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 8) {
     throw new RangeError('a currency has 0 to 8 decimals')
@@ -21,6 +25,7 @@ export type Money = { readonly minor: number; readonly currency: Currency['id'] 
 // No message here names an amount, so that none ends up in a log or a report
 export const money = (minor: number, currency: Currency['id']): Money => {
   if (!Number.isSafeInteger(minor)) throw new RangeError('not a whole amount that is exact')
+  if (!isText(currency)) throw new RangeError('an amount names the ID of its currency')
   // -0 becomes 0
   return { minor: minor + 0, currency }
 }

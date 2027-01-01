@@ -25,6 +25,14 @@ describe('a day', () => {
     expect(() => day(text)).toThrow(RangeError)
   })
 
+  // A pattern would take these by turning them into text first
+  test.each([[['2000-02-29']], [{ toString: () => '2000-02-29' }], [20000229], [undefined]])(
+    'refuses %j, which is not text',
+    (value) => {
+      expect(() => day(value as unknown as string)).toThrow(RangeError)
+    },
+  )
+
   // The language's own calendar is the witness
   test('is exactly the dates of the calendar', async () => {
     const two = fc.integer({ min: 0, max: 40 }).map((n) => String(n).padStart(2, '0'))

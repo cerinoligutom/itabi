@@ -18,6 +18,27 @@ describe('the moment of writing', () => {
     expect(momentOfWriting(2000, zone, seen)).toEqual({ at: 2000, tick: 4, zone })
   })
 
+  test('holds what was seen, also when each moment comes in the same row', () => {
+    function* seen() {
+      const row = { at: 2000, tick: 0, zone }
+      yield row
+      row.at = 1000
+      yield row
+    }
+    expect(momentOfWriting(1500, zone, seen())).toEqual({ at: 2000, tick: 1, zone })
+  })
+
+  test.each([[undefined], [5], [['Asia/Manila']]])(
+    'takes no zone that is not text, such as %j',
+    (bad) => {
+      const notText = bad as unknown as string
+      expect(() => momentOfWriting(1000, notText, [])).toThrow(RangeError)
+      expect(() => momentOfWriting(1000, zone, [{ at: 1, tick: 0, zone: notText }])).toThrow(
+        RangeError,
+      )
+    },
+  )
+
   const moment = fc.record({
     at: fc.integer({ min: 0, max: 50 }),
     tick: fc.nat(3),

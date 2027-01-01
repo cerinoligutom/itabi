@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 
-import { add, currency, money, split } from './money.ts'
+import { add, currency, money, split, type Money } from './money.ts'
 
 const MAX = Number.MAX_SAFE_INTEGER
 const minor = fc.maxSafeInteger()
@@ -32,6 +32,18 @@ describe('an amount', () => {
   })
 })
 
+describe('an amount without the ID of a line', () => {
+  test.each([[''], [undefined], [null], [5], [['php']]])('is never made with %j', (id) => {
+    expect(() => money(1, id as string)).toThrow(RangeError)
+  })
+
+  test('is never added or split', () => {
+    const five = { minor: 5 } as Money
+    expect(() => add(five, { minor: 7 } as Money)).toThrow(RangeError)
+    expect(() => split(five, [1, 1])).toThrow(RangeError)
+  })
+})
+
 describe('a line in the list of currencies', () => {
   const pesos = { id: 'line-1', code: 'PHP', symbol: '₱', decimals: 2 }
 
@@ -56,8 +68,10 @@ describe('a line in the list of currencies', () => {
     )
   })
 
-  test.each(['id', 'code', 'symbol'])('needs its %s', (part) => {
-    expect(() => currency({ ...pesos, [part]: '' })).toThrow(RangeError)
+  test.each(['id', 'code', 'symbol'])('needs its %s, as text', (part) => {
+    for (const bad of ['', undefined, 5, ['PHP']]) {
+      expect(() => currency({ ...pesos, [part]: bad })).toThrow(RangeError)
+    }
   })
 })
 
@@ -67,8 +81,9 @@ describe('adding', () => {
   })
 
   test('refuses two currencies', async () => {
+    const id = fc.string({ minLength: 1 })
     await fc.assert(
-      fc.property(minor, minor, fc.string(), fc.string(), (a, b, first, second) => {
+      fc.property(minor, minor, id, id, (a, b, first, second) => {
         fc.pre(first !== second)
         expect(() => add(money(a, first), money(b, second))).toThrow(TypeError)
       }),
@@ -92,14 +107,19 @@ describe('adding', () => {
     )
   })
 
-  test('refuses an amount that was never checked, even if the sum would look fine', () => {
-    const huge = { minor: 1e300, currency: 'php' }
-    expect(() => add(huge, { minor: -1e300, currency: 'php' })).toThrow(RangeError)
-    expect(() => add({ minor: 0.5, currency: 'php' }, { minor: 0.5, currency: 'php' })).toThrow()
+  // One amount is fine and the sum would be too, so each side has to be checked by itself
+  test('refuses an amount that was never checked, on either side', () => {
+    const inexact = { minor: MAX + 1, currency: 'php' }
+    expect(() => add(money(-1, 'php'), inexact)).toThrow(RangeError)
+    expect(() => add(inexact, money(-1, 'php'))).toThrow(RangeError)
   })
 })
 
 describe('splitting', () => {
+  test('refuses an amount that was never checked, even if each part would be exact', () => {
+    expect(() => split({ minor: MAX + 1, currency: 'php' }, [1, 1])).toThrow(RangeError)
+  })
+
   test.each([
     [100, [1, 1, 1], [34, 33, 33]],
     [-100, [1, 1, 1], [-34, -33, -33]],

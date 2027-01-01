@@ -9,6 +9,8 @@ const daysIn = (year: number, month: number): number => {
 }
 
 export const day = (text: string): Day => {
+  // The pattern alone would take a list of one day, and hand the list back
+  if (typeof text !== 'string') throw new RangeError('not a day')
   const [, year, month, date] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)?.map(Number) ?? []
   if (!year || !month || month > 12 || !date || date > daysIn(year, month)) {
     throw new RangeError('not a day')
