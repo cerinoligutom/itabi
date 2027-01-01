@@ -60,6 +60,17 @@ describe('the moment of writing', () => {
     expect(momentOfWriting(1000, zone, seen)).toEqual({ at: 1000, tick: 0, zone })
   })
 
+  // The places that an entry can have end with a tick of a billion in the last millisecond of 2199
+  test('goes to the next millisecond once the ticks are used up, and at the very end takes the last', () => {
+    const last = Date.UTC(2200, 0) - 1
+    const next = (at: number, tick: number) => momentOfWriting(1000, zone, [seenAt(at, tick)])
+    expect(next(2000, 1e9 - 1)).toEqual({ at: 2000, tick: 1e9, zone })
+    expect(next(2000, 1e9)).toEqual({ at: 2001, tick: 0, zone })
+    expect(next(last - 1, 1e9)).toEqual({ at: last, tick: 0, zone })
+    expect(next(last, 1e9 - 1)).toEqual({ at: last, tick: 1e9, zone })
+    expect(next(last, 1e9)).toEqual({ at: last, tick: 1e9, zone })
+  })
+
   test.each([[undefined], [5], [['Asia/Manila']]])(
     'takes no zone that is not text, such as %j',
     (bad) => {
@@ -107,7 +118,6 @@ describe('the moment of writing', () => {
     [1000, zone, [seenAt(900), seenAt(500, 0.5)]],
     [1000, zone, [seenAt(900, Number.MAX_SAFE_INTEGER + 1)]],
     [1000, zone, [seenAt(2000, -1)]],
-    [1000, zone, [seenAt(2000, Number.MAX_SAFE_INTEGER)]],
   ])('is refused for %s in “%s” after %j', (now, where, seen) => {
     expect(() => momentOfWriting(now, where, seen)).toThrow(RangeError)
   })
