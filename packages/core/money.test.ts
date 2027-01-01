@@ -2,6 +2,7 @@ import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 
 import { add, currency, money, split, type Money } from './money.ts'
+import { changing } from './testing/changing.ts'
 
 const MAX = Number.MAX_SAFE_INTEGER
 const minor = fc.maxSafeInteger()
@@ -115,7 +116,38 @@ describe('adding', () => {
   })
 })
 
+describe('a record or a list that changes while it is read', () => {
+  const five = money(5, 'a')
+  const seven = money(7, 'a')
+
+  test.each([
+    ['minor', 1000],
+    ['currency', 'b'],
+    ['currency', ''],
+  ] as const)('is added as first read, with %s turning into %j', (part, later) => {
+    expect(add(changing(five, part, later), seven)).toEqual(money(12, 'a'))
+    expect(add(five, changing(seven, part, later))).toEqual(money(12, 'a'))
+  })
+
+  test.each([2, 0, -1, 1.5])('is split as first read, with a share turning into %d', (later) => {
+    expect(units(split(money(10, 'a'), changing([1, 1], 0, later)))).toEqual([5, 5])
+  })
+
+  test('is split into parts that add up, with a share that changes at its third reading', () => {
+    const shares = [1, 1]
+    let reads = 0
+    Object.defineProperty(shares, 0, { get: () => (++reads < 3 ? 1 : 2) })
+    expect(units(split(money(10, 'a'), shares))).toEqual([5, 5])
+  })
+})
+
 describe('splitting', () => {
+  test('refuses a share that was never filled in', () => {
+    const shares = Array.from<number>({ length: 0 })
+    shares[1] = 1
+    expect(() => split(money(10, 'a'), shares)).toThrow(RangeError)
+  })
+
   test('refuses an amount that was never checked, even if each part would be exact', () => {
     expect(() => split({ minor: MAX + 1, currency: 'php' }, [1, 1])).toThrow(RangeError)
   })

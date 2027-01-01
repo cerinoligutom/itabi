@@ -38,6 +38,16 @@ describe.each([
     )
   })
 
+  test.each([
+    ['signed bytes', Array.from({ length: 16 }, () => -1)],
+    ['numbers above 255', Array.from({ length: 16 }, () => 256)],
+    ['fractions', Array.from({ length: 16 }, () => 0.5)],
+    ['text', 'abcdefghijklmnop'],
+    ['nothing filled in', { length: 16 }],
+  ])('is refused from a source that gives %s', (_, bytes) => {
+    expect(() => make(giving(bytes as unknown as Uint8Array))).toThrow(RangeError)
+  })
+
   test.each([0, 15, 17])('is refused from a source that gives %i bytes', (length) => {
     expect(() => make(giving(new Uint8Array(length)))).toThrow(RangeError)
   })

@@ -2,6 +2,7 @@ import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 
 import { compareMoments, momentOfWriting, type Moment } from './moment.ts'
+import { changing } from './testing/changing.ts'
 
 const zone = 'Asia/Manila'
 const seenAt = (at: number, tick = 0): Moment => ({ at, tick, zone: 'Europe/Berlin' })
@@ -26,6 +27,21 @@ describe('the moment of writing', () => {
       yield row
     }
     expect(momentOfWriting(1500, zone, seen())).toEqual({ at: 2000, tick: 1, zone })
+  })
+
+  test.each([
+    ['at', 1],
+    ['tick', -1],
+    ['zone', ''],
+  ] as const)('reads what was seen once, with %s turning into %j', (part, later) => {
+    const seen = changing(seenAt(2000, 3), part, later)
+    expect(momentOfWriting(1500, zone, [seen])).toEqual({ at: 2000, tick: 4, zone })
+  })
+
+  test.each(['at', 'tick', 'zone'])('is not compared without its %s', (part) => {
+    const broken = { ...seenAt(1000), [part]: undefined }
+    expect(() => compareMoments(broken, seenAt(1000))).toThrow(RangeError)
+    expect(() => compareMoments(seenAt(1000), broken)).toThrow(RangeError)
   })
 
   test.each([[undefined], [5], [['Asia/Manila']]])(

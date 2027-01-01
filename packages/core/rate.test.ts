@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 import { day } from './day.ts'
 import { money, type Currency } from './money.ts'
 import { convert, rate, type Rate } from './rate.ts'
+import { changing } from './testing/changing.ts'
 
 const line = (code: string, decimals: number): Currency => ({
   id: `line-${code}`,
@@ -143,6 +144,42 @@ describe('converting', () => {
   test('refuses an amount that was never checked, even if the result would be exact', () => {
     const inexact = { minor: Number.MAX_SAFE_INTEGER + 1, currency: usd.id }
     expect(() => convert(inexact, usd, php, between(usd, php, '0.5'))).toThrow(RangeError)
+  })
+
+  test.each([
+    ['decimals', 0],
+    ['code', 'Y'],
+    ['symbol', '$'],
+  ] as const)('refuses one line with two kinds of %s', (part, other) => {
+    const one = line('X', 2)
+    const two = { ...one, [part]: other }
+    expect(() => convert(money(100, one.id), one, two, between(one, two, '1'))).toThrow(TypeError)
+  })
+
+  test('takes two lines with one code, as two phones that were offline would make them', () => {
+    const mine = line('PHP', 2)
+    const yours = { ...line('PHP', 0), id: 'line-yours' }
+    expect(convert(money(500, mine.id), mine, yours, between(mine, yours, '1'))).toEqual(
+      money(5, yours.id),
+    )
+  })
+
+  test.each([
+    ['id', ''],
+    ['code', 'Y'],
+    ['decimals', 0],
+  ] as const)('reads each line once, with its %s turning into %j', (part, later) => {
+    const dollars = money(100, usd.id)
+    const pesos = money(5800, php.id)
+    const by = between(usd, php, '58')
+    expect(convert(dollars, changing(usd, part, later), php, by)).toEqual(pesos)
+    expect(convert(dollars, usd, changing(php, part, later), by)).toEqual(pesos)
+  })
+
+  test('reads the amount and the rate once', () => {
+    const dollars = changing(money(100, usd.id), 'currency', php.id)
+    const by = changing(between(usd, php, '58'), 'value', '0')
+    expect(convert(dollars, usd, php, by)).toEqual(money(5800, php.id))
   })
 
   test('refuses a line that cannot be right', () => {

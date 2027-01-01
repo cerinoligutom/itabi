@@ -34,14 +34,23 @@ const rounded = (top: bigint, bottom: bigint): bigint => (2n * top + bottom) / (
 /** Converts an amount into another currency, exact up to the one rounding at the end */
 export const convert = (amount: Money, from: Currency, to: Currency, by: Rate): Money => {
   const { minor, currency: line } = checked(amount)
-  if (line !== from.id) throw new TypeError('the amount is not in this currency')
-  const { value, from: source, to: wanted } = rate(by)
-  if (source !== from.code || wanted !== to.code) {
+  const source = currency(from)
+  const target = currency(to)
+  if (line !== source.id) throw new TypeError('the amount is not in this currency')
+  // Two lines may share a code, but one line has one code, one symbol and one number of decimals
+  const differs =
+    source.code !== target.code ||
+    source.symbol !== target.symbol ||
+    source.decimals !== target.decimals
+  if (source.id === target.id && differs) {
+    throw new TypeError('one line of currencies is given in two ways')
+  }
+  const { value, from: rateFrom, to: rateTo } = rate(by)
+  if (rateFrom !== source.code || rateTo !== target.code) {
     throw new TypeError('the rate is for other currencies')
   }
-  const target = currency(to)
   const [whole = '', fraction = ''] = value.split('.')
   const units = BigInt(Math.abs(minor)) * BigInt(whole + fraction) * 10n ** BigInt(target.decimals)
-  const result = rounded(units, 10n ** BigInt(fraction.length + currency(from).decimals))
+  const result = rounded(units, 10n ** BigInt(fraction.length + source.decimals))
   return money((minor < 0 ? -1 : 1) * Number(result), target.id)
 }

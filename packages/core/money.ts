@@ -34,8 +34,10 @@ export const money = (minor: number, currency: Currency['id']): Money => {
 export const checked = ({ minor, currency }: Money): Money => money(minor, currency)
 
 export const add = (a: Money, b: Money): Money => {
-  if (a.currency !== b.currency) throw new TypeError('amounts of two currencies')
-  return money(checked(a).minor + checked(b).minor, a.currency)
+  const one = checked(a)
+  const other = checked(b)
+  if (one.currency !== other.currency) throw new TypeError('amounts of two currencies')
+  return money(one.minor + other.minor, one.currency)
 }
 
 /**
@@ -46,12 +48,14 @@ export const add = (a: Money, b: Money): Money => {
  */
 export const split = (amount: Money, shares: readonly number[]): Money[] => {
   const { minor, currency } = checked(amount)
-  const valid = shares.every((share) => Number.isSafeInteger(share) && share >= 0)
-  const total = valid ? shares.reduce((sum, share) => sum + BigInt(share), 0n) : 0n
+  // Read once. A share that was never filled in comes out as undefined, and is refused
+  const copy = Array.from(shares)
+  const valid = copy.every((share) => Number.isSafeInteger(share) && share >= 0)
+  const total = valid ? copy.reduce((sum, share) => sum + BigInt(share), 0n) : 0n
   if (total === 0n) throw new RangeError('shares are whole numbers, and not all zero')
 
   const whole = BigInt(Math.abs(minor))
-  const parts = shares.map((share) => {
+  const parts = copy.map((share) => {
     const product = whole * BigInt(share)
     return { units: product / total, lost: product % total }
   })

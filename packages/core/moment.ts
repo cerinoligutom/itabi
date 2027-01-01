@@ -10,16 +10,20 @@ export type Moment = {
   readonly zone: string
 }
 
-const checked = (moment: Moment): Moment => {
-  const { at, tick, zone } = moment
+// Reads each part once and hands back what it checked, because a record may be filled again later
+const checked = ({ at, tick, zone }: Moment): Moment => {
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(tick) || tick < 0 || !isText(zone)) {
     throw new RangeError('not a moment')
   }
-  return moment
+  return { at, tick, zone }
 }
 
 /** Which of two was written later. The zone has no say. Two that are equal are ordered by their IDs */
-export const compareMoments = (a: Moment, b: Moment): number => a.at - b.at || a.tick - b.tick
+export const compareMoments = (a: Moment, b: Moment): number => {
+  const one = checked(a)
+  const other = checked(b)
+  return one.at - other.at || one.tick - other.tick
+}
 
 /**
  * The moment of writing, strictly after everything that the writer had seen, whatever the clock says.
@@ -29,11 +33,8 @@ export const momentOfWriting = (now: number, zone: string, seen: Iterable<Moment
   const written = checked({ at: now, tick: 0, zone })
   let latest: Moment | undefined
   for (const one of seen) {
-    checked(one)
-    // Copied, because whatever hands these in may fill the same row again
-    if (!latest || compareMoments(one, latest) > 0) {
-      latest = { at: one.at, tick: one.tick, zone: one.zone }
-    }
+    const read = checked(one)
+    if (!latest || compareMoments(read, latest) > 0) latest = read
   }
   if (!latest || now > latest.at) return written
   return checked({ at: latest.at, tick: latest.tick + 1, zone })
