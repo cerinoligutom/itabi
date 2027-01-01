@@ -34,7 +34,7 @@ const { load } = createRequire(import.meta.url)('js-yaml') as { load: (source: s
 const read = (file: string) => load(readFileSync(file, 'utf8'))
 const flow = read('.github/workflows/from-main.yml')
 const { inspect, build, fork, approval, owner } = flow.jobs
-const open = "github.event.pull_request.state == 'open'"
+const afterMerge = '.github/workflows/after-merge.yml'
 const script = (job: Job | undefined) => {
   const commands = job?.steps.filter((step) => step.run)
   expect(commands).toHaveLength(1)
@@ -61,7 +61,7 @@ test('the policy covers all paths and only the workflow on main can run after th
     expect(JSON.stringify(workflow)).not.toMatch(
       /write|secrets\b|continue-on-error|second-model|allow-unsafe-pr-checkout/i,
     )
-    if (file !== '.github/workflows/from-main.yml') {
+    if (file !== '.github/workflows/from-main.yml' && file !== afterMerge) {
       expect(file).toBe('.github/workflows/checks.yml')
       expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
     }
@@ -69,43 +69,51 @@ test('the policy covers all paths and only the workflow on main can run after th
   expect(flow.on).toEqual({
     pull_request_target: {
       branches: ['main'],
-      types: ['opened', 'edited', 'synchronize', 'reopened', 'closed'],
+      types: ['opened', 'edited', 'synchronize', 'reopened'],
     },
   })
-  expect(flow.concurrency.group).toBe(
-    "from-main-${{ github.event.number }}-${{ github.event.action == 'closed' }}",
-  )
-  expect(flow['run-name']).toContain("format('main after #{0}', github.event.number)")
+  expect(flow.concurrency.group).toBe('from-main-${{ github.event.number }}')
   expect(flow.defaults).toEqual({ run: { shell: 'bash' } })
   expect(flow.permissions).toEqual({})
 })
 
-test('the three required checks are jobs and skipped prerequisites cannot skip a decision', () => {
+test('no other workflow reports a required job name', () => {
   const required = RULES.rules.find(({ type }) => type === 'required_status_checks')
-  expect(required?.parameters?.required_status_checks).toEqual([
+  const checks = required?.parameters?.required_status_checks
+  expect(checks).toEqual([
     { context: 'main / checks', integration_id: 15368 },
     { context: 'main / agreement', integration_id: 15368 },
     { context: 'main / owner', integration_id: 15368 },
     { context: 'second-model' },
   ])
+  const names = checks!.map(({ context }) => context)
+  for (const file of workflows()) {
+    if (file === '.github/workflows/from-main.yml') continue
+    for (const [id, job] of Object.entries(read(file).jobs)) {
+      expect(names, file).not.toContain(job.name ?? id)
+    }
+  }
+})
+
+test('the three required checks are jobs and skipped prerequisites cannot skip a decision', () => {
   expect(Object.keys(flow.jobs).sort()).toEqual(['approval', 'build', 'fork', 'inspect', 'owner'])
   expect(inspect).toMatchObject({
     name: 'main / agreement',
-    if: open,
     outputs: {
       guarded: '${{ steps.look.outputs.guarded }}',
       merge: '${{ steps.look.outputs.merge }}',
     },
   })
   expect(inspect).not.toHaveProperty('needs')
+  expect(inspect).not.toHaveProperty('if')
   expect(build).toMatchObject({
     name: 'main / checks',
     needs: ['inspect', 'fork'],
-    if: `always() && (${open} || (github.event.action == 'closed' && github.event.pull_request.merged))`,
+    if: 'always()',
   })
   expect(owner).toMatchObject({
     name: 'main / owner',
-    if: `always() && ${open}`,
+    if: 'always()',
     needs: ['inspect', 'build', 'approval'],
   })
   expect(approval).toMatchObject({
@@ -144,18 +152,17 @@ test('the three required checks are jobs and skipped prerequisites cannot skip a
     id: 'look',
     env: {
       NUMBER: '${{ github.event.number }}',
+      STATE: '${{ github.event.pull_request.state }}',
       PROPOSED: '${{ github.event.pull_request.head.sha }}',
       AUTHOR: '${{ github.event.pull_request.user.login }}',
     },
   })
   expect(script(build).env).toMatchObject({
-    ACTION: '${{ github.event.action }}',
     INSPECTION: '${{ needs.inspect.result }}',
     LOCAL: '${{ github.event.pull_request.head.repo.id == github.event.repository.id }}',
     FORK: '${{ needs.fork.result }}',
     TITLE: '${{ github.event.pull_request.title }}',
-    MERGE:
-      "${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || needs.inspect.outputs.merge }}",
+    MERGE: '${{ needs.inspect.outputs.merge }}',
   })
   expect(script(owner).env).toEqual({
     INSPECTION: '${{ needs.inspect.result }}',
@@ -245,6 +252,7 @@ test.each(['plain', 'guarded'])(
     writeFileSync(output, '')
     const env = {
       NUMBER: '1',
+      STATE: 'open',
       PROPOSED: git('rev-parse', branch),
       AUTHOR: 'example',
       GITHUB_SHA: git('rev-parse', 'plain'),
@@ -256,6 +264,8 @@ test.each(['plain', 'guarded'])(
     ])
     expect(run(inspect, { ...env, PROPOSED: git('rev-parse', 'main') }).status).not.toBe(0)
     expect(run(inspect, { ...env, AUTHOR: 'other' }).status).not.toBe(0)
+    // An edit after closing must fail even if a merge ref still exists.
+    expect(run(inspect, { ...env, STATE: 'closed' }).status).not.toBe(0)
     expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', 'main'))
     git('switch', '-q', '--detach', 'plain')
     try {
@@ -293,7 +303,6 @@ test('the build needs permission and propagates every failed command', () => {
     git('switch', '-q', 'main')
     writeFileSync(calls, '')
     const result = run(build, {
-      ACTION: 'opened',
       MERGE: git('rev-parse', 'plain-merge'),
       TITLE: 'feat(repo): test',
       INSPECTION: 'success',
@@ -305,6 +314,7 @@ test('the build needs permission and propagates every failed command', () => {
   }
   const all = 'install --frozen-lockfile\ncommitlint\ncheck'
   expect(check({ LOCAL: 'false', FORK: 'failure' })).toEqual([false, ''])
+  expect(check({ FORK: 'failure' })).toEqual([false, ''])
   expect(check({ LOCAL: 'false' })).toEqual([false, ''])
   expect(check({ INSPECTION: 'failure' })).toEqual([false, ''])
   expect(check({ MERGE: '' })).toEqual([false, ''])
@@ -312,11 +322,29 @@ test('the build needs permission and propagates every failed command', () => {
   for (const FAIL of ['install', 'commitlint', 'check']) expect(check({ FAIL })[0]).toBe(false)
   expect(check({})).toEqual([true, all])
   expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', 'plain-merge'))
-  expect(check({ ACTION: 'closed', INSPECTION: 'skipped' })).toEqual([
-    true,
-    'install --frozen-lockfile\ncheck',
-  ])
   git('switch', '-q', 'main')
+})
+
+test('only a merge rechecks main, independently of later edits', () => {
+  const after = read(afterMerge)
+  expect(after.on).toEqual({ pull_request_target: { branches: ['main'], types: ['closed'] } })
+  expect(after['run-name']).toBe('main after #${{ github.event.number }}')
+  expect(after).not.toHaveProperty('concurrency')
+  expect(Object.keys(after.jobs)).toEqual(['merged'])
+  const { merged } = after.jobs
+  expect(merged).not.toHaveProperty('concurrency')
+  expect(merged).toMatchObject({ if: 'github.event.pull_request.merged' })
+  expect(script(merged).env).toEqual({ MERGE: '${{ github.event.pull_request.merge_commit_sha }}' })
+  const calls = join(home, 'calls')
+  writeFileSync(calls, '')
+  const MERGE = git('rev-parse', 'plain-merge')
+  try {
+    expect(run(merged, { MERGE }).status).toBe(0)
+    expect(git('rev-parse', 'HEAD')).toBe(MERGE)
+    expect(readFileSync(calls, 'utf8').trim()).toBe('install --frozen-lockfile\ncheck')
+  } finally {
+    git('switch', '-q', 'main')
+  }
 })
 
 test.each([

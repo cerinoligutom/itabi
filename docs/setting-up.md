@@ -17,7 +17,7 @@ Git writes your address into every commit, for everybody to read. To keep it out
 
 ## 2. GitHub's rules, once
 
-Only the owner runs these commands. First close the trial pull requests without merging them. Once `from-main.yml` is on `main`, pause merges, cancel any old runs still waiting and run both commands from the latest `main`.
+Only the owner runs these commands. First close the trial pull requests without merging them. Once `from-main.yml` is on `main`, pause merges. “Checks from main” may show in red until the policy is active. Find waiting runs with `gh run list --status waiting`, cancel each old one with `gh run cancel ID`, then run both commands from the latest `main`.
 
 ```sh
 node scripts/github/apply.ts         # shows every step, changes nothing
@@ -29,7 +29,7 @@ Check that “Workflows come from main” is active under Settings → Actions �
 The old rules need `checks.yml` until the switch. The new policy blocks its runs, which may show in red. Remove it in the next pull request once the new checks have worked on GitHub.
 
 - **If the script stops halfway,** the policy can already block the checks the old rules still require. No new commit can merge then. Fix the refused step and run the script again.
-- **To go back** while `checks.yml` is still there, keep merges paused. Restore the previous rules under Settings → Rules and remove “Workflows come from main” under Settings → Actions → Policies. Check a fresh commit before resuming.
+- **To go back** while `checks.yml` is still there, keep merges paused. Under Settings → Rules, require `checks`, `agreement` and `owner` from GitHub Actions, plus `second-model`, as before. Remove “Workflows come from main” under Settings → Actions → Policies. Check a fresh commit before resuming.
 - **If `from-main.yml` itself breaks,** its repair is judged by the broken copy on `main`. Only the owner can suspend the affected rule under Settings → Rules for that one reviewed repair. Run the script again straight away and check a fresh commit.
 - **[Renovate](https://github.com/apps/renovate)** brings new versions of packages. Install it for this repository only. It can wait until the app has some.
 

@@ -1,23 +1,20 @@
 name: Checks from main
-run-name: >-
-  ${{ github.event.action == 'closed' && github.event.pull_request.merged &&
-      format('main after #{0}', github.event.number) || format('PR #{0} ({1})', github.event.number, github.event.action) }}
+run-name: 'PR #${{ github.event.number }} (${{ github.event.action }})'
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, edited, synchronize, reopened, closed]
+    types: [opened, edited, synchronize, reopened]
 permissions: {}
 defaults:
   run:
     shell: bash
 concurrency:
-  group: from-main-${{ github.event.number }}-${{ github.event.action == 'closed' }}
+  group: from-main-${{ github.event.number }}
   cancel-in-progress: true
 
 jobs:
   inspect:
     name: main / agreement
-    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,9 +36,12 @@ jobs:
       - id: look
         env:
           NUMBER: ${{ github.event.number }}
+          STATE: ${{ github.event.pull_request.state }}
           PROPOSED: ${{ github.event.pull_request.head.sha }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          # An edit after closing must fail inspection even if the merge ref is still there.
+          test "$STATE" = open
           git fetch --no-tags origin "refs/pull/$NUMBER/merge"
           merge=$(git rev-parse FETCH_HEAD)
           base=$(git rev-parse "$merge^1")
@@ -76,13 +76,10 @@ jobs:
             grep -ixF "$OWNER"
 
   # A skipped job counts as passed. Fail here if a fork was refused.
-  # The policy blocks push, so check main again when a merge closes the pull request.
   build:
     name: main / checks
     needs: [inspect, fork]
-    if: >-
-      always() && (github.event.pull_request.state == 'open' ||
-      (github.event.action == 'closed' && github.event.pull_request.merged))
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,24 +88,19 @@ jobs:
       - uses: pnpm/action-setup@v6
       - *node
       - env:
-          ACTION: ${{ github.event.action }}
           INSPECTION: ${{ needs.inspect.result }}
           LOCAL: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           FORK: ${{ needs.fork.result }}
-          MERGE: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || needs.inspect.outputs.merge }}
+          MERGE: ${{ needs.inspect.outputs.merge }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          if [ "$ACTION" != closed ]; then
-            test "$INSPECTION" = success
-            test "$LOCAL" = true || test "$FORK" = success
-          fi
+          test "$INSPECTION" = success
+          test "$LOCAL:$FORK" = true:skipped || test "$LOCAL:$FORK" = false:success
           test -n "$MERGE"
           git fetch --no-tags origin "$MERGE"
           git checkout --detach "$MERGE"
           pnpm install --frozen-lockfile
-          if [ "$ACTION" != closed ]; then
-            printf '%s' "$TITLE" | pnpm commitlint
-          fi
+          printf '%s' "$TITLE" | pnpm commitlint
           pnpm check
 
   approval:
@@ -128,7 +120,7 @@ jobs:
   owner:
     name: main / owner
     needs: [inspect, build, approval]
-    if: always() && github.event.pull_request.state == 'open'
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
