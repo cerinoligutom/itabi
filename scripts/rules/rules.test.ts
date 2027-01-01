@@ -280,13 +280,15 @@ describe('nothing in the packages escapes the check of types', () => {
     ],
     [
       'code for the browser that leaves open which timer it gives back',
-      ['sync/a.ts(1,21): error TS9007', 'sync/b.ts: write “number”'],
+      ['sync/a.ts(1,21): error TS9007', 'sync/b.ts: write “number”', 'sync/c.ts: write “number”'],
       {
         'packages/parts/sync/a.ts': 'export const wait = () => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/a.test.ts':
           "import { expectTypeOf } from 'vitest'\n\nimport type { wait } from './a.ts'\n\nexpectTypeOf<typeof wait>().returns.toEqualTypeOf<NodeJS.Timeout>()\n",
         'packages/parts/sync/b.ts':
           'export const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => {}, 1)\n',
+        'packages/parts/sync/c.ts':
+          'export type Timer = ReturnType<typeof /* browser */ globalThis.setInterval>\n',
       },
     ],
     [
@@ -307,6 +309,59 @@ describe('nothing in the packages escapes the check of types', () => {
         '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
     })
     expect(run('ls', ['packages/alone']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
+  })
+
+  test('taken: runtime checks, local timers and ordinary text in browser code', () => {
+    const result = check({
+      'packages/parts/sync/clock.ts': `
+        interface Clock { setTimeout: (delay: number) => string }
+        export const ready = (clock: Partial<Clock>): boolean =>
+          typeof clock.setTimeout === 'function' && typeof setInterval === 'function'
+        const clock: Clock = { setTimeout: String }
+        export type Callback = typeof clock.setTimeout
+        declare const other: Window
+        export type Other = typeof other.setInterval
+        export function label(setTimeout: () => string): string {
+          const local: typeof setTimeout = setTimeout
+          return local()
+        }
+        function example() {
+          function setInterval() { return 'local' }
+          const local: typeof setInterval = setInterval
+          return local()
+        }
+        // typeof window.setTimeout
+        export const note = 'typeof setInterval'
+      `,
+    })
+    expect(result.says.trim()).toBe('')
+    expect(result.taken).toBe(true)
+  })
+
+  test('taken: a project with explicit files and an empty include', () => {
+    const result = check({
+      'packages/later/tsconfig.json':
+        '{"extends":"../tsconfig.json","files":["actual.ts"],"include":[]}',
+      'packages/later/actual.ts': 'export const value: number = 1\n',
+    })
+    expect(result.taken).toBe(true)
+  })
+
+  test('taken: a line break in a file name', () => {
+    const result = check({ 'packages/parts/sync/one\ntwo.ts': 'export const value = 1\n' })
+    expect(result.taken).toBe(true)
+  })
+
+  test('a missing root gives an incomplete list, even when tsc finishes', () => {
+    const result = check({
+      'packages/later/tsconfig.json':
+        '{"extends":"../tsconfig.json","files":["missing.ts"],"include":["."]}',
+      'packages/later/actual.ts': 'export const value = 1\n',
+    })
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain('TS6053')
+    expect(result.says).toContain('incomplete file list')
+    expect(result.says).not.toContain('tsc broke off')
   })
 
   test('taken: a test in Node of code for the browser, and a file of ours called lib.dom.ts', () => {
@@ -344,6 +399,12 @@ describe('nothing in the packages escapes the check of types', () => {
   const TESTS = '*types/tests*--listFiles*'
   const FIRST = 'node_modules/.bin/tsc "$@" | head -1;'
 
+  test('an incomplete file list fails even if tsc reports success', () => {
+    const result = broken(TESTS, 'echo "$PWD/packages/parts/sync/z.test.ts"; exit 0')
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain('tests/tsconfig.json: incomplete file list')
+  })
+
   test.each([
     ['a signal', TESTS, `${FIRST} kill -TERM $$`, 'tests/tsconfig.json: tsc broke off (SIGTERM)'],
     ['a crash', TESTS, `${FIRST} exit 1`, 'tests/tsconfig.json: tsc broke off (1)'],
@@ -360,15 +421,19 @@ describe('nothing in the packages escapes the check of types', () => {
     expect(result.says).toContain(says)
   })
 
-  test('without tsc it says what to do', () => {
-    const { run } = trial()
-    const result = run('sh', [
-      '-c',
-      `PATH=/usr/bin:/bin "${process.execPath}" scripts/types/check.ts`,
-    ])
-    expect(result.taken).toBe(false)
-    expect(result.says).toContain('pnpm install')
-  })
+  test.each([true, false])(
+    'without tsc it says what to do (dependencies installed: %s)',
+    (installed) => {
+      const { run } = trial()
+      if (!installed) expect(run('unlink', ['node_modules']).taken).toBe(true)
+      const result = run('sh', [
+        '-c',
+        `PATH=/usr/bin:/bin "${process.execPath}" scripts/types/check.ts`,
+      ])
+      expect(result.taken).toBe(false)
+      expect(result.says).toContain('pnpm install')
+    },
+  )
 })
 
 describe('commit messages and titles', () => {

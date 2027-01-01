@@ -1,9 +1,9 @@
 // Checks the types of every package, each with only what it runs in, and fails if a file is left out
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, normalize, relative } from 'node:path'
+import { relative } from 'node:path'
 
-import type { SourceFile } from 'typescript'
+import type TS from 'typescript'
 
 const BASE = 'tsconfig.base.json'
 const TESTS = 'scripts/types/tests/tsconfig.json'
@@ -37,7 +37,7 @@ const switchedOff = async (path: string) => {
   const text = readFileSync(path, 'utf8')
   if (!/@ts-(nocheck|ignore)/i.test(text)) return undefined
   const { default: ts } = await import('typescript')
-  const file: SourceFile & {
+  const file: TS.SourceFile & {
     checkJsDirective?: { enabled: boolean }
     commentDirectives?: { type: number }[]
   } = ts.createSourceFile(path, text, ts.ScriptTarget.Latest)
@@ -49,14 +49,45 @@ const switchedOff = async (path: string) => {
 const settings = async (project: string) => {
   const { code, end, says } = await tsc('-p', project, '--showConfig')
   if (code !== 0) throw Error(`${project}: ${says.trim() || end}`)
-  const { compilerOptions, files = [] }: { compilerOptions: Options; files?: string[] } =
-    JSON.parse(says)
-  return { compilerOptions, files: files.map((path) => normalize(join(dirname(project), path))) }
+  return JSON.parse(says).compilerOptions as Options
+}
+
+// Only a type query on a global timer changes meaning in Node. Even Window has its own methods.
+const timerQueries = (ts: typeof TS, config: TS.ParsedCommandLine) => {
+  const program = ts.createProgram(config.fileNames, config.options)
+  const checker = program.getTypeChecker()
+  const globalFunction = (decl: TS.Declaration) =>
+    ts.isFunctionDeclaration(decl) && program.isSourceFileDefaultLibrary(decl.getSourceFile())
+  const usesTimer = (node: TS.Node): true | undefined => {
+    if (ts.isTypeQueryNode(node)) {
+      const symbol = checker.getSymbolAtLocation(node.exprName)
+      if (
+        (symbol?.name === 'setTimeout' || symbol?.name === 'setInterval') &&
+        symbol.declarations?.some(globalFunction)
+      )
+        return true
+    }
+    return ts.forEachChild(node, usesTimer)
+  }
+  return config.fileNames.filter((path) => {
+    const file = program.getSourceFile(path)
+    return file && usesTimer(file)
+  })
 }
 
 const look = async (project: string, base: Options) => {
-  const { compilerOptions, files } = await settings(project)
-  const { lib = [], types = [], ...rest } = compilerOptions
+  const { lib = [], types = [], ...rest } = await settings(project)
+  // --showConfig can omit explicit files when include is empty. Ask for the actual roots.
+  const { default: ts } = await import('typescript')
+  const host: TS.ParseConfigFileHost = {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic(error) {
+      throw Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'))
+    },
+  }
+  const config = ts.getParsedCommandLineOfConfigFile(project, {}, host)
+  if (!config) throw Error(`Cannot read ${project}`)
+  const files = config.fileNames.map((path) => relative('.', path))
   const loose = Object.keys({ ...base, ...rest }).filter(
     (name) => JSON.stringify(base[name]) !== JSON.stringify(rest[name]),
   )
@@ -74,26 +105,27 @@ const look = async (project: string, base: Options) => {
     ...['-p', project, '--listFiles', '--pretty', 'false'],
     ...(written ? ['--declaration', '--isolatedDeclarations'] : []),
   )
-  // An error can go on over several lines, which begin with a space
-  const lines = says.split(/\r?\n(?!\s)/).filter((line) => line !== '')
-  const errors = lines.filter((line) => !isAbsolute(line))
-  const read = lines.filter((line) => isAbsolute(line)).map((line) => relative('.', line))
+  // Diagnostics come first. Each listed path is absolute and can itself contain a line break.
+  const [diagnostics = '', ...lines] = ('\n' + says.trimEnd()).split(/\r?\n(?=\/)/)
+  const errors = diagnostics.trim() ? diagnostics.trim().split(/\r?\n(?!\s)/) : []
+  const read = lines.map((line) => relative('.', line))
   // What is only imported belongs to another project, which may leave its types open
   const problems = errors.filter(
     (error) => !/: error TS90\d\d: /.test(error) || files.includes(place(error)),
   )
   // 1 and 2 stand for errors. The files are listed after those, so all of them are there if tsc got to its end
   const ended = code === 0 || ((code === 1 || code === 2) && errors.length > 0)
-  if (!ended || !files.every((path) => read.includes(path))) problems.push(`${project}: ${end}`)
+  if (!ended || !read.length) problems.push(`${project}: ${end}`)
+  else if (!files.every((path) => read.includes(path)))
+    problems.push(`${project}: incomplete file list from tsc`)
 
   for (const path of read.filter((one) => !one.includes('node_modules/')))
     if (/\.d\.([^/]+\.)?[cm]?ts$/i.test(path))
       problems.push(`${path}: write it as a .ts file. tsc does not check declarations of our own`)
-  for (const path of written ? files : [])
-    if (/\btypeof\s+(\w+\s*\.\s*)?set(Timeout|Interval)\b/.test(readFileSync(path, 'utf8')))
-      problems.push(
-        `${path}: write “number” for a timer. With “typeof”, a test sees the one of Node`,
-      )
+  for (const path of written ? timerQueries(ts, config) : [])
+    problems.push(
+      `${relative('.', path)}: write “number” for a timer. With “typeof”, a test sees the one of Node`,
+    )
   // One import can bring in all of Node's types, for every file that is checked with it
   for (const one of [NODE, BROWSER])
     if (!asksFor(one) && lines.some((line) => one.file.test(line)))
@@ -111,7 +143,7 @@ const check = async () => {
     .split('\0')
     .filter((path) => path !== '' && existsSync(path))
   const own = all.filter((path) => /(^|\/)tsconfig\.json$/.test(path) && !isPlain(path))
-  const { compilerOptions: base } = await settings(BASE)
+  const base = await settings(BASE)
   const projects = [...new Set([PLAIN, ...own, TESTS, 'scripts/tsconfig.json'])]
   const results = await Promise.all(projects.map((project) => look(project, base)))
   // Node and a browser clash, over setTimeout for one. So the tests do not judge code that its own project checks
