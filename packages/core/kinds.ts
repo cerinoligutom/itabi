@@ -4,80 +4,110 @@ import type { EntryId } from './id.ts'
 import { isRecord } from './json.ts'
 import * as shapes from './shapes.ts'
 
-/** Describes kinds by name: what the `body` of each one holds */
-export type Kinds = Readonly<Record<string, z.ZodObject>>
+/** Describes kinds by name. `shapes.kind()` makes each one */
+export type Kinds = Readonly<
+  Record<string, z.ZodObject & { correctable: readonly string[]; called: string | undefined }>
+>
 
-const { amount, balance, BILLION, entry, list, oneOf, text, whole, word } = shapes
+const { amount, balance, BILLION, entry, entryOf, kind, list, oneOf, text, whole, word } = shapes
 
 // Values under any names, handed back as they came. The objects of Zod would pass over the name `__proto__`
 const anything = z.custom<Readonly<Record<string, unknown>>>(isRecord)
-const entries = z.custom<Readonly<Record<string, EntryId>>>(
-  (held) => isRecord(held) && Object.values(held).every((one) => entry.safeParse(one).success),
+const entries = Object.assign(
+  z.custom<Readonly<Record<string, EntryId>>>(
+    (held) => isRecord(held) && Object.values(held).every((one) => entry.safeParse(one).success),
+  ),
+  { called: undefined },
 )
 
+const account = entryOf('account')
 const log = {
-  account: entry,
+  account,
   alike: list(entry).optional(),
   amount,
-  category: entry.optional(),
+  // The core does not know which feature has categories
+  category: entryOf('category').optional(),
   day: shapes.day,
   name: text(200).optional(),
   note: text(2000).optional(),
 }
+const LOG = ['account', 'amount', 'category', 'day', 'name', 'note'] as const
 
 /** The kinds of phase 0 that belong to the core, as section 3 of decision 0001 has them */
 export const KINDS = {
-  currency: z.object({ code: text(12), decimals: whole(0, 8), symbol: text(12) }),
-  account: z.object({ balance, name: text(200), type: oneOf('hand', 'debit') }),
-  expense: z.object(log),
-  income: z.object(log),
-  transfer: z
-    .object({
-      alike: log.alike,
-      amount,
-      day: log.day,
-      fee: z.object({ amount, category: log.category }).optional(),
-      from: entry,
-      note: log.note,
-      to: entry,
-    })
-    .refine(({ from, to }) => from !== to, 'transfer')
-    .refine((held) => !held.fee || held.fee.amount.currency === held.amount.currency, 'transfer'),
-  count: z.object({
-    account: entry,
-    amount: balance,
-    before: entry,
-    gap: oneOf('everyday', 'other'),
-    knew: list(entry),
-  }),
-  // What `set` may hold depends on the kind of the entry in `of`, so that is not looked at here
-  correct: z.object({ of: shapes.entryOrBook, set: anything, was: entries }),
-  remove: z
-    .object({
-      fixes: list(entry).optional(),
-      of: entry,
-      saw: list(entry),
-      stays: entry.optional(),
-    })
-    .refine(({ of, saw }) => saw.includes(of), 'removal'),
-  putback: z.object({ of: entry }),
-  answer: z
-    .object({
-      about: list(entry, 1),
-      day: entry.optional(),
-      says: oneOf('before', 'after', 'two', 'mine', 'leave', 'wait', 'yes', 'no', 'skip'),
-    })
-    .refine(({ day, says }) => day || (says !== 'before' && says !== 'after'), 'part'),
-  device: z.object({
-    device: shapes.device,
-    key: shapes.hex(64),
-    name: text(200),
-    number: whole(1, BILLION),
-    role: oneOf('owner', 'none'),
-    version: whole(1, BILLION),
-  }),
-  switch: z.object({ features: list(word, 1), on: z.boolean() }),
+  currency: kind(z.object({ code: text(12), decimals: whole(0, 8), symbol: text(12) }), []),
+  account: kind(z.object({ balance, name: text(200), type: oneOf('hand', 'debit') }), [
+    'balance',
+    'name',
+    'type',
+  ]),
+  expense: kind(z.object(log), LOG),
+  income: kind(z.object(log), LOG),
+  transfer: kind(
+    z
+      .object({
+        alike: log.alike,
+        amount,
+        day: log.day,
+        fee: z.object({ amount, category: log.category }).optional(),
+        from: account,
+        note: log.note,
+        to: account,
+      })
+      .refine(({ from, to }) => from !== to, 'transfer')
+      .refine((held) => !held.fee || held.fee.amount.currency === held.amount.currency, 'transfer'),
+    ['amount', 'day', 'fee', 'from', 'note', 'to'],
+  ),
+  count: kind(
+    z.object({
+      account,
+      amount: balance,
+      before: entry,
+      gap: oneOf('everyday', 'other'),
+      knew: list(entry),
+    }),
+    ['amount', 'gap'],
+  ),
+  // What `set` may hold depends on the kind of the entry in `of`, so that is checked with the book
+  correct: kind(z.object({ of: shapes.entryOrBook, set: anything, was: entries }), []),
+  remove: kind(
+    z
+      .object({
+        fixes: list(entry).optional(),
+        of: entry,
+        saw: list(entry),
+        stays: entry.optional(),
+      })
+      .refine(({ of, saw }) => saw.includes(of), 'removal'),
+    [],
+  ),
+  putback: kind(z.object({ of: entry }), []),
+  answer: kind(
+    z
+      .object({
+        about: list(entry, 1),
+        day: entry.optional(),
+        says: oneOf('before', 'after', 'two', 'mine', 'leave', 'wait', 'yes', 'no', 'skip'),
+      })
+      .refine(({ day, says }) => day || (says !== 'before' && says !== 'after'), 'part'),
+    [],
+  ),
+  device: kind(
+    z.object({
+      device: shapes.device,
+      key: shapes.hex(64),
+      name: text(200),
+      number: whole(1, BILLION),
+      role: oneOf('owner', 'none'),
+      version: whole(1, BILLION),
+    }),
+    [],
+  ),
+  switch: kind(z.object({ features: list(word, 1), on: z.boolean() }), []),
 } satisfies Kinds
+
+/** What a correction can set of the book itself. Nothing else writes it */
+export const BOOK = kind(z.object({ main: entryOf('currency').optional() }), ['main'])
 
 const moment = whole(shapes.FIRST, shapes.LAST, 'clock')
 export const written = z.object({

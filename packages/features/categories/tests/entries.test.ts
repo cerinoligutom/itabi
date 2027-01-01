@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
-import { readEntry, writeEntry } from '../../../core/index.ts'
+import { checkBook, readEntry, writeEntry } from '../../../core/index.ts'
+import type { BookId, EntryId } from '../../../core/index.ts'
 import { TEN } from '../../../core/testing/ten.ts'
 import { kinds } from '../entries.ts'
 
@@ -61,5 +62,57 @@ describe('the kinds of categories', () => {
     ['name', '"emoji":"🍰"', `"name":"${'🍰'.repeat(50)}a"`],
   ])('refuse, by the line “%s”, %s turned into %s', (line, from, to) => {
     expect(cakes(from, to)).toMatchObject({ state: 'wrong', line })
+  })
+})
+
+describe('in a book, categories', () => {
+  const book = 'b0'.repeat(16) as BookId
+  const other = 'c0'.repeat(16)
+  /** The ten entries of the record, with one more text or with one changed */
+  const check = (id: string, text: string) => {
+    const ten = Object.values(TEN).map((one) => [one.id, one.text] as const)
+    const texts = { ...Object.fromEntries(ten), [id]: text }
+    const readings = new Map(
+      Object.entries(texts).map(([one, held]) => [one as EntryId, readEntry(held, kinds)] as const),
+    )
+    return checkBook(readings, book, kinds)
+  }
+  const snack = TEN.snack.id as EntryId
+
+  test('are what the `category` of an expense leads to', () => {
+    const { cakes, cash } = TEN
+    expect(check(cakes.id, cakes.text).get(snack)).toHaveProperty('entry.body.category', cakes.id)
+    // Without the category, or with an account in its place, the expense counts and has none
+    for (const text of [cakes.text.replace('"Cakes"', '""'), cash.text]) {
+      const reading = check(cakes.id, text).get(snack)
+      expect(reading).toMatchObject({ state: 'counts', text: TEN.snack.text })
+      expect(reading).toHaveProperty('entry.body.category', undefined)
+    }
+  })
+
+  test('are what their own `parent` leads to', () => {
+    const below = (parent: string) => {
+      const text = TEN.cakes.text
+        .replace('"Cakes"', `"Cakes","parent":"${parent}"`)
+        .replace('"at":1799582640000', '"at":1799582650000')
+      return check(other, text).get(other as EntryId)
+    }
+    expect(below(TEN.cakes.id)).toHaveProperty('entry.body.parent', TEN.cakes.id)
+    for (const parent of [TEN.cash.id, book]) {
+      expect(below(parent)).toMatchObject({ state: 'counts' })
+      expect(below(parent)).toHaveProperty('entry.body.parent', undefined)
+    }
+    expect(below(TEN.snack.id)).toMatchObject({ state: 'wrong', line: 'later' })
+  })
+
+  test.each([
+    ['counts', '{"colour":null,"icon":null,"name":"Pies","parent":null}'],
+    ['counts', '{"colour":"red","icon":{"name":"pie"}}'],
+    ['wrong', '{"for":"income"}'],
+    ['wrong', '{"name":null}'],
+  ])('are corrected in all but what they are for: %s, %s', (state, set) => {
+    const body = `"body":{"of":"${TEN.cakes.id}","set":${set},"was":{}},"by"`
+    const text = TEN.fixed.text.replace(/"body":.*,"by"/, body)
+    expect(check(other, text).get(other as EntryId)).toMatchObject({ state })
   })
 })
