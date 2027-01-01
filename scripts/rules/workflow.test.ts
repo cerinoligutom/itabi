@@ -41,7 +41,7 @@ const script = (job: Job | undefined) => {
   return commands![0]!
 }
 
-test('the policy covers all paths and only the workflow on main can run after the switch', () => {
+test('the policy covers all paths and only the workflows from main can run', () => {
   expect(steps(1, undefined)[0]).toMatchObject({
     method: 'POST',
     path: '/actions/policies',
@@ -56,15 +56,11 @@ test('the policy covers all paths and only the workflow on main can run after th
   const again = steps(1, 2, 3)
   expect(again[0]).toMatchObject({ method: 'PUT', path: '/actions/policies/3' })
   expect(again.at(-1)).toMatchObject({ method: 'PUT', path: '/rulesets/2', body: RULES })
+  expect(workflows().sort()).toEqual([afterMerge, '.github/workflows/from-main.yml'])
   for (const file of workflows()) {
-    const workflow = read(file)
-    expect(JSON.stringify(workflow)).not.toMatch(
+    expect(JSON.stringify(read(file))).not.toMatch(
       /write|secrets\b|continue-on-error|second-model|allow-unsafe-pr-checkout/i,
     )
-    if (file !== '.github/workflows/from-main.yml' && file !== afterMerge) {
-      expect(file).toBe('.github/workflows/checks.yml')
-      expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
-    }
   }
   expect(flow.on).toEqual({
     pull_request_target: {

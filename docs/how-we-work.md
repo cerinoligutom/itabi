@@ -23,10 +23,10 @@ Everything that is planned, in progress or done stands on GitHub, in issues and 
 
 1. **Ready.** An issue is ready when nothing blocks it any more. The orchestrator takes one from the current milestone and labels it `in-progress`.
 2. **Build.** One worker gets one issue, in a worktree of its own. It reads the issue and the rules, writes the test, then the code, and runs `pnpm check`.
-3. **Pull request.** The worker opens it and fills in the template. The issue is now `in-review`. For a fork, the owner first allows the checks to run under “Review deployments” → `fork`. A guarded change still needs its own approval in step 6.
+3. **Pull request.** The worker opens it and fills in the template. Each one gets the owner as assignee, the labels of its issue and its milestone when it is opened. The issue is now `in-review`. For a fork, the owner first allows the checks to run under “Review deployments” → `fork`, on the run. A guarded change still needs its own approval in step 6.
 4. **Review.** A second model reads the change in a new session, without having seen how it came about. It writes what it found, or signs off.
-5. **Fix.** The builder settles every finding, with a change or with a reason. After two rounds without a sign-off, the orchestrator stops. It splits the issue, or gives it to the other model one effort higher.
-6. **Approve.** Only for a guarded folder: the issue is now `needs-owner`. GitHub waits until the owner approves this very version, under “Review deployments” on the pull request. A new commit asks again.
+5. **Fix.** The builder settles every finding, with a change or with a reason. After two rounds without a sign-off, one more is allowed if everything found earlier is settled and what is left is small. The orchestrator tells the owner. If that round ends without a sign-off as well, the change goes to the other model, one effort higher. Where no third round is allowed, the orchestrator stops after two. It splits the issue, or gives it to the other model one effort higher.
+6. **Approve.** Only for a guarded folder: the issue is now `needs-owner`. GitHub waits until the owner approves this very version, under “Review deployments”. That is on the run, not on the page of the pull request. A new commit asks again. Correcting the text of a guarded pull request starts the checks again and takes a waiting approval away.
 7. **Merge.** `gh pr merge NUMBER --squash --auto` lets GitHub merge it by itself, once the checks have passed, the second model has signed off and the owner has approved.
 8. **After.** The issue closes by itself, and the worktree goes. The checks run once more on `main`, because two changes that are fine alone can break together. **A red `main` comes before everything else.**
 
