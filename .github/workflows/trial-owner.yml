@@ -2,7 +2,12 @@ name: trial-owner
 on: pull_request
 permissions: {}
 jobs:
+  late:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 120
   owner:
+    needs: late
     runs-on: ubuntu-latest
     steps:
       - run: echo "trial for 60, nobody was asked"
