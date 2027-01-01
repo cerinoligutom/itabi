@@ -35,7 +35,7 @@ commitlint.config.mjs
 eslint.config.mjs
 lefthook.yml
 orca.yaml
-packages/tsconfig.json
+**/tsconfig.json
 pnpm-workspace.yaml
 renovate.json
 scripts

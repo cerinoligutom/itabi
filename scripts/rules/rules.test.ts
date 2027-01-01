@@ -21,7 +21,7 @@ afterEach(() => {
 const CHECKS = {
   lint: ['oxlint', ['apps', 'packages']],
   templates: ['eslint', ['apps/web/**/*.vue']],
-  types: ['tsc', ['-p', 'packages']],
+  types: ['node', ['scripts/types/check.ts']],
   boundaries: ['depcruise', ['apps', 'packages']],
 } as const
 
@@ -68,6 +68,67 @@ describe('code that breaks a rule is refused', () => {
       'types',
       "Cannot find name 'window'",
       { 'packages/features/budgets/a.ts': 'export const a = window\n' },
+    ],
+    [
+      'an import brings all of Node into the core',
+      'types',
+      'packages/tsconfig.json does not ask for the types of Node',
+      { 'packages/core/a.ts': '/// <reference types="node" />\n\nexport const a = process.env\n' },
+    ],
+    [
+      'a feature gives itself the browser',
+      'types',
+      "packages/features/budgets/a.ts(1,18): error TS2304: Cannot find name 'window'",
+      {
+        'packages/features/budgets/a.ts': 'export const a = window\n',
+        'packages/features/budgets/tsconfig.json':
+          '{ "extends": "../../tsconfig.json", "compilerOptions": { "lib": ["es2024", "dom"] }, "include": ["."] }',
+      },
+    ],
+    [
+      'a wrong type in a part',
+      'types',
+      'packages/parts/sync/a.ts(1,14): error TS2322',
+      { 'packages/parts/sync/a.ts': "export const a: number = 'a'\n" },
+    ],
+    [
+      'a part for the browser uses Node',
+      'types',
+      "packages/parts/encryption/a.ts(1,18): error TS2591: Cannot find name 'process'",
+      { 'packages/parts/encryption/a.ts': 'export const a = process.env\n' },
+    ],
+    [
+      'the server uses the browser',
+      'types',
+      "packages/server/a.ts(1,18): error TS2304: Cannot find name 'window'",
+      { 'packages/server/a.ts': 'export const a = window\n' },
+    ],
+    [
+      'the preview of a locked entry promises the entry',
+      'types',
+      'packages/parts/encryption/encryption.test.ts(',
+      {
+        'packages/parts/encryption/index.ts': readFileSync(
+          'packages/parts/encryption/index.ts',
+          'utf8',
+        ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
+      },
+    ],
+    [
+      'a new package that nobody thought of',
+      'types',
+      'packages/later/deep: no tsconfig.json covers its types',
+      { 'packages/later/deep/a.ts': 'export const a = 1\n' },
+    ],
+    [
+      'a package that leaves out a file of its own',
+      'types',
+      'packages/later: no tsconfig.json covers its types',
+      {
+        'packages/later/a.ts': 'export const a = 1\n',
+        'packages/later/b.ts': "export { a } from './a.ts'\n",
+        'packages/later/tsconfig.json': '{ "extends": "../tsconfig.json", "include": ["b.ts"] }',
+      },
     ],
     [
       'the core imports from Node',
@@ -200,6 +261,10 @@ describe('copied code', () => {
 
 describe('the rules stay switched on', () => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
+
+  test('pnpm types runs the check that the examples above run', () => {
+    expect(scripts.types).toBe(CHECKS.types.flat().join(' '))
+  })
 
   test('pnpm check runs every step', () => {
     for (const step of ['format:check', 'lint', 'types', 'boundaries', 'copies', 'test', 'rules']) {

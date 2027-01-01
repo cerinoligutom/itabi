@@ -1,0 +1,6 @@
+{
+  // Runs in a browser. Node is left out, although the tests run in it
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "dom"] },
+  "include": ["."]
+}
