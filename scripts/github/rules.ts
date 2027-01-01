@@ -45,6 +45,9 @@ export const RULES = {
         dismiss_stale_reviews_on_push: true,
         require_last_push_approval: false,
         required_review_thread_resolution: true,
+        // One more approval when Copilot opens a pull request for nobody. Without effect while
+        // zero are required. The owner keeps it, as the stricter choice if that ever changes
+        require_extra_approval_for_unattributed_changes: true,
         allowed_merge_methods: ['squash'],
       },
     },
