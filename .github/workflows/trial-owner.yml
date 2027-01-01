@@ -1,0 +1,8 @@
+name: trial-owner
+on: pull_request
+permissions: {}
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "trial for 60, nobody was asked"
