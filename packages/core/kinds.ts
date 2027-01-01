@@ -1,11 +1,19 @@
 import { z } from 'zod'
 
+import type { EntryId } from './id.ts'
+import { isRecord } from './json.ts'
 import * as shapes from './shapes.ts'
 
 /** Describes kinds by name: what the `body` of each one holds */
 export type Kinds = Readonly<Record<string, z.ZodObject>>
 
-const { amount, balance, BILLION, entry, list, named, oneOf, text, whole, word } = shapes
+const { amount, balance, BILLION, entry, list, oneOf, text, whole, word } = shapes
+
+// Values under any names, handed back as they came. The objects of Zod would pass over the name `__proto__`
+const anything = z.custom<Readonly<Record<string, unknown>>>(isRecord)
+const entries = z.custom<Readonly<Record<string, EntryId>>>(
+  (held) => isRecord(held) && Object.values(held).every((one) => entry.safeParse(one).success),
+)
 
 const log = {
   account: entry,
@@ -43,7 +51,7 @@ export const KINDS = {
     knew: list(entry),
   }),
   // What `set` may hold depends on the kind of the entry in `of`, so that is not looked at here
-  correct: z.object({ of: shapes.entryOrBook, set: named(z.unknown()), was: named(entry) }),
+  correct: z.object({ of: shapes.entryOrBook, set: anything, was: entries }),
   remove: z
     .object({
       fixes: list(entry).optional(),
@@ -85,7 +93,7 @@ export type Written = z.output<typeof written>
 /** What every entry holds */
 export const frame = z
   .object({
-    body: named(z.unknown()),
+    body: anything,
     by: shapes.device,
     form: z.literal(1),
     kind: word,

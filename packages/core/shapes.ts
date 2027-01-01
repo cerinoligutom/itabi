@@ -3,7 +3,6 @@ import { z } from 'zod'
 
 import { day as realDay, type Day } from './day.ts'
 import type { BookId, DeviceId, EntryId } from './id.ts'
-import { isRecord } from './json.ts'
 
 // Zod would otherwise build code from text wherever the engine allows it, and check in two ways
 z.config({ jitless: true })
@@ -46,12 +45,6 @@ export const hex = (length: number) => z.string().regex(new RegExp(`^[0-9a-f]{${
 export const entry = hex(32) as unknown as z.ZodType<EntryId>
 export const entryOrBook = hex(32) as unknown as z.ZodType<EntryId | BookId>
 export const device = hex(32) as unknown as z.ZodType<DeviceId>
-
-/** Values under any names. It hands back what came, because the objects of Zod pass over the name `__proto__` */
-export const named = <Held>(as: z.ZodType<Held>) =>
-  z.custom<Readonly<Record<string, Held>>>(
-    (held) => isRecord(held) && Object.values(held).every((one) => as.safeParse(one).success),
-  )
 
 const isDay = (held: string): boolean => {
   try {
