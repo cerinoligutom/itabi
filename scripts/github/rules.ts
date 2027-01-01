@@ -40,10 +40,14 @@ export const RULES = {
       type: 'pull_request',
       parameters: {
         required_approving_review_count: 0,
+        required_reviewers: [],
         require_code_owner_review: false,
         dismiss_stale_reviews_on_push: true,
         require_last_push_approval: false,
         required_review_thread_resolution: true,
+        // One more approval when Copilot opens a pull request for nobody. Without effect while
+        // zero are required. The owner keeps it, as the stricter choice if that ever changes
+        require_extra_approval_for_unattributed_changes: true,
         allowed_merge_methods: ['squash'],
       },
     },
@@ -51,6 +55,7 @@ export const RULES = {
       type: 'required_status_checks',
       parameters: {
         strict_required_status_checks_policy: false,
+        do_not_enforce_on_create: false,
         required_status_checks: [
           { context: 'main / checks', integration_id: ACTIONS },
           { context: 'main / agreement', integration_id: ACTIONS },
