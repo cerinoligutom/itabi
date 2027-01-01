@@ -17,6 +17,7 @@ Everything that is planned, in progress or done stands on GitHub, in issues and 
 
 - **The writer and the reviewer never come from the same company,** because models of one family are likely to share their blind spots.
 - **DeepSeek never works in a guarded folder.**
+- **If OpenAI’s safety check stops Astra in a review,** DeepSeek Flash reviews instead, high, also in a guarded folder, because a reviewer changes nothing. If that is refused as well, a new session of Claude Opus 5.6 does it, high, even if Claude built the change. One after the other, never at the same time. Nobody rewords a request to get past such a check. The sign-off counts like Astra’s, and the orchestrator says on the pull request who reviewed and why.
 - Each issue names its builder, the effort and its reviewer. The orchestrator may change them, and says so in the issue.
 
 ## From issue to merge
