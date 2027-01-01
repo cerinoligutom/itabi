@@ -9,7 +9,7 @@
 | An answer is lost, so the phone sends again              | The server recognises an entry it already has                                            | 970                              |
 | Two devices send at the same moment                      | One writer per book at a time, so no entry slips in behind what others have already read | 985                              |
 | A phone or the server is put back from an old copy       | Both lists are compared, and each side gets what it lacks                                | 590                              |
-| A restored phone reuses a running number                 | The server notices, and the phone goes on under a new device number                      | 341                              |
+| A restored phone reuses a running number                 | The server notices, and the phone goes on in a new series of numbers                     | 341                              |
 | The app closes while writing down what arrived           | What arrived and the place in the list are saved together                                | 147                              |
 | Two answers from the server cross                        | A page of entries counts only if it follows on from the last one                         | 7 in 1,000, on five busy devices |
 | The app closes while saving                              | An entry and the totals it changes are saved together or not at all                      | 284                              |
@@ -60,7 +60,7 @@
 | An assistant asks twice, or uses one number for two requests       | A repeat is recognised by its contents, and a number that comes back with other contents is refused       | 151                              |
 | An assistant writes more than it may                               | Every device checks its role, and does not count it unless the person says so on Home                     | 215                              |
 | An assistant’s role changes while its entries are on the way       | The newest role record before an entry decides about it                                                   | 2 in 1,000, on five busy devices |
-| An entry holds an absurd amount, or an account that does not exist | It is kept but never counts, on every device alike. One in an unknown category counts, without a category | 35                               |
+| An entry holds an absurd amount, or an account that does not exist | It is kept and never counts, and every app says so. One in an unknown category counts, without a category | 35                               |
 | An older app receives a new kind of entry                          | It keeps the entry and shows it after an update                                                           | 92                               |
 | An older app receives an entry with a part that it does not know   | The entry names the parts a reader must know, so the app says that its numbers are missing something      | 29                               |
 | An older app locks everything again after new keys                 | It locks the entry as it was written, not what it made of it                                              | 10                               |
