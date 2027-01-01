@@ -1,13 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +7,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 
 import { RULES, steps } from '../github/rules.ts'
+import { workflows } from './lab.ts'
 
 type Step = {
   run?: string
@@ -38,9 +31,8 @@ type Flow = {
 }
 
 const { load } = createRequire(import.meta.url)('js-yaml') as { load: (source: string) => Flow }
-const folder = '.github/workflows'
-const read = (file: string) => load(readFileSync(join(folder, file), 'utf8'))
-const flow = read('from-main.yml')
+const read = (file: string) => load(readFileSync(file, 'utf8'))
+const flow = read('.github/workflows/from-main.yml')
 const { inspect, build, fork, approval, owner } = flow.jobs
 const open = "github.event.pull_request.state == 'open'"
 const script = (job: Job | undefined) => {
@@ -64,13 +56,13 @@ test('the policy covers all paths and only the workflow on main can run after th
   const again = steps(1, 2, 3)
   expect(again[0]).toMatchObject({ method: 'PUT', path: '/actions/policies/3' })
   expect(again.at(-1)).toMatchObject({ method: 'PUT', path: '/rulesets/2', body: RULES })
-  for (const file of readdirSync(folder).filter((name) => /\.ya?ml$/i.test(name))) {
+  for (const file of workflows()) {
     const workflow = read(file)
     expect(JSON.stringify(workflow)).not.toMatch(
       /write|secrets\b|continue-on-error|second-model|allow-unsafe-pr-checkout/i,
     )
-    if (file !== 'from-main.yml') {
-      expect(file).toBe('checks.yml')
+    if (file !== '.github/workflows/from-main.yml') {
+      expect(file).toBe('.github/workflows/checks.yml')
       expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
     }
   }
@@ -238,6 +230,12 @@ test "$1" != "$FAIL"
   )
 })
 afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+test('both spellings of a workflow file are checked', () => {
+  const files = ['one.yml', 'two.yaml'].map((name) => join(home, name))
+  for (const file of files) writeFileSync(file, '# a workflow')
+  expect(workflows(home).sort()).toEqual(files)
+})
 
 test.each(['plain', 'guarded'])(
   'inspect the %s merge without running the proposed scripts',

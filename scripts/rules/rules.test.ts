@@ -5,7 +5,7 @@ import { basename } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { guarded, read } from '../guarded/guarded.ts'
-import { lab } from './lab.ts'
+import { lab, workflows } from './lab.ts'
 
 let open: ReturnType<typeof lab>[] = []
 const trial = (files?: Record<string, string>) => {
@@ -219,7 +219,7 @@ describe('the rules stay switched on', () => {
   })
 
   test('nothing on GitHub signs off by itself', () => {
-    const flows = globSync('.github/workflows/*.yml')
+    const flows = workflows()
     expect(flows.length).toBeGreaterThan(0)
     expect(flows.filter((path) => readFileSync(path, 'utf8').includes('second-model'))).toEqual([])
   })
