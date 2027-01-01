@@ -67,35 +67,42 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 
 ## Removing a worktree
 
-These commands leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+These steps leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
 
-**The builder's.** Orca deletes the branch if it can prove that it was merged, also by squash:
+**First, for either kind.** This changes no file and no branch:
+
+```sh
+id=$(gh pr view 31 --json state,headRefOid --jq 'select(.state == "MERGED").headRefOid') &&
+  git -C /PATH/TO/WORKTREE fetch origin "$id" &&
+  git -C /PATH/TO/WORKTREE merge-base --is-ancestor HEAD "$id" &&
+  echo "merged: $id" &&
+  git -C /PATH/TO/WORKTREE status --short --ignored
+```
+
+Go on only if it prints `merged:` with an ID, and below that nothing but `!! .env.worktree` and `!! node_modules/`. The set-up makes those two by itself. Look at anything else, and save it outside the worktree or ask the owner. Orca deletes files that git ignores, such as `*.local`, without a word. Then run the check again.
+
+**The builder's:**
 
 ```sh
 orca worktree rm --worktree path:/PATH/TO/12-money --delete-branch
 ```
 
-Once a later change has touched the same lines on `main`, Orca can no longer prove it, and keeps the branch. If `git branch --list 12-money` still shows it, compare it with what was merged, not with `main`:
+Orca keeps the branch if a later change touched the same lines on `main`. If `git branch --list 12-money` still shows it, compare it with the ID that the check printed:
 
 ```sh
-gh pr view 31 --json state --jq .state | grep -qx MERGED &&
-  git fetch origin pull/31/head &&
-  git merge-base --is-ancestor 12-money FETCH_HEAD &&
-  git branch -D 12-money
+git merge-base --is-ancestor 12-money ID && git branch -D 12-money
 ```
 
-**The reviewer's.** It stands on a commit of the pull request and not on its own branch. Put it back on its branch first, or Orca keeps that branch and may make a second one:
+**The reviewer's.** It stands on a commit and not on its own branch. Put it back first, or Orca keeps that branch and may make a second one:
 
 ```sh
-git -C /PATH/TO/12-review fetch origin pull/31/head &&
-  git -C /PATH/TO/12-review merge-base --is-ancestor HEAD FETCH_HEAD &&
-  git -C /PATH/TO/12-review switch 12-review &&
+git -C /PATH/TO/12-review switch 12-review &&
   orca worktree rm --worktree path:/PATH/TO/12-review --delete-branch
 ```
 
-If only the last line stops, for example at a file that was not committed, the worktree is already back on its branch. Once that is settled, run only the last line again.
+If only the removal stops, the worktree is already back on its branch, and the whole check no longer fits. Settle what stopped it, run the `status` line alone, and then the removal alone.
 
-These commands stop before anything is lost: at a commit that the pull request does not hold, at a file that was not committed, or at a pull request that is not merged. If a command stops, or a branch is still there at the end, look at what it holds and ask the owner. Never use `--force`, and never run `git branch -D` by itself.
+If anything else stops, or a branch is still there at the end, look at what it holds and ask the owner. Never use `--force`, and never run `git branch -D` by itself.
 
 ## While they work
 
