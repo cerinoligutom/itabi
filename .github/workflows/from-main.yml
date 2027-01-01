@@ -1,0 +1,137 @@
+name: Checks from main
+run-name: 'PR #${{ github.event.number }} (${{ github.event.action }})'
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: from-main-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    name: main / agreement
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      guarded: ${{ steps.look.outputs.guarded }}
+      merge: ${{ steps.look.outputs.merge }}
+    steps:
+      - &main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - id: look
+        env:
+          NUMBER: ${{ github.event.number }}
+          STATE: ${{ github.event.pull_request.state }}
+          PROPOSED: ${{ github.event.pull_request.head.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          # An edit after closing must fail inspection even if the merge ref is still there.
+          test "$STATE" = open
+          git fetch --no-tags origin "refs/pull/$NUMBER/merge"
+          merge=$(git rev-parse FETCH_HEAD)
+          base=$(git rev-parse "$merge^1")
+          # A rerun can have an old GITHUB_SHA. Use the main we just checked out.
+          test "$base" = "$(git rev-parse HEAD)"
+          test "$(git rev-parse "$merge^2")" = "$PROPOSED"
+          echo "merge=$merge" >> "$GITHUB_OUTPUT"
+          node scripts/guarded/check.ts "$base" "$merge"
+          dir=$(mktemp -d)
+          git show "$merge:AGREEMENT.md" > "$dir/AGREEMENT.md"
+          git show "$merge:CONTRIBUTORS.md" > "$dir/CONTRIBUTORS.md"
+          cd "$dir"
+          node "$GITHUB_WORKSPACE/scripts/agreement/check.ts"
+
+  # This event does not wait for the usual permission to run code from a fork.
+  fork:
+    needs: inspect
+    if: github.event.pull_request.head.repo.id != github.event.repository.id
+    runs-on: ubuntu-latest
+    environment: fork
+    env:
+      ENVIRONMENT: fork
+    permissions:
+      actions: read
+    steps: &review
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -er --arg name "$ENVIRONMENT" '.[] | select(.state == "approved" and .environments[].name == $name) | .user.login' |
+            grep -ixF "$OWNER"
+
+  # A skipped job counts as passed. Fail here if a fork was refused.
+  build:
+    name: main / checks
+    needs: [inspect, fork]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *main
+      - uses: pnpm/action-setup@v6
+      - *node
+      - env:
+          INSPECTION: ${{ needs.inspect.result }}
+          LOCAL: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+          FORK: ${{ needs.fork.result }}
+          MERGE: ${{ needs.inspect.outputs.merge }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          test "$INSPECTION" = success
+          test "$LOCAL:$FORK" = true:skipped || test "$LOCAL:$FORK" = false:success
+          test -n "$MERGE"
+          git fetch --no-tags origin "$MERGE"
+          git checkout --detach "$MERGE"
+          pnpm install --frozen-lockfile
+          printf '%s' "$TITLE" | pnpm commitlint
+          pnpm check
+
+  approval:
+    needs: [inspect, build]
+    if: >-
+      ${{ !cancelled() && needs.inspect.result == 'success' &&
+      needs.build.result == 'success' && needs.inspect.outputs.guarded == 'true' }}
+    runs-on: ubuntu-latest
+    environment: guarded
+    env:
+      ENVIRONMENT: guarded
+    permissions:
+      actions: read
+    steps: *review
+
+  # Only ask after a good build. Always check the answer, even if nobody was asked.
+  owner:
+    name: main / owner
+    needs: [inspect, build, approval]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          INSPECTION: ${{ needs.inspect.result }}
+          BUILD: ${{ needs.build.result }}
+          GUARDED: ${{ needs.inspect.outputs.guarded }}
+          APPROVAL: ${{ needs.approval.result }}
+        run: |
+          test "$INSPECTION" = success
+          test "$BUILD" = success
+          case "$GUARDED:$APPROVAL" in
+            false:skipped|true:success) exit 0 ;;
+            *) exit 1 ;;
+          esac

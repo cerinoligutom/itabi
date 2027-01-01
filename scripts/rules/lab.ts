@@ -1,10 +1,23 @@
 // A small copy of the repository in a temporary folder, where a rule can be broken on purpose
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 const HOME = resolve(import.meta.dirname, '../..')
+export const workflows = (folder = '.github/workflows') =>
+  readdirSync(folder)
+    .filter((name) => /\.ya?ml$/i.test(name))
+    .map((name) => join(folder, name))
+
 const CONFIG = [
   '.dependency-cruiser.cjs',
   '.jscpd.json',

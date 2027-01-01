@@ -18,10 +18,10 @@ const commit = () => {
   git('add', '-A')
   git('commit', '-qm', 'a change')
 }
-const check = () => {
+const check = (...args: string[]) => {
   const out = join(home, '.git', 'output')
   writeFileSync(out, '')
-  execFileSync('node', [resolve('scripts/guarded/check.ts'), 'main'], {
+  execFileSync('node', [resolve('scripts/guarded/check.ts'), 'main', ...args], {
     cwd: home,
     env: { ...process.env, GITHUB_OUTPUT: out },
   })
@@ -53,6 +53,14 @@ test('a change to a guarded folder does', () => {
   write('packages/core/money.ts', 'export const money = 2\n')
   commit()
   expect(check()).toBe('guarded=true')
+})
+
+test('main can inspect the exact candidate without switching the working tree', () => {
+  write('packages/core/money.ts', 'export const money = 2\n')
+  commit()
+  git('switch', '-q', 'main')
+  expect(check('change')).toBe('guarded=true')
+  expect(check('main')).toBe('guarded=false')
 })
 
 test('so does moving a file out of one', () => {

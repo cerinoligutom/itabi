@@ -73,7 +73,7 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 - Read reports, not whole changes. Your view of the whole is worth more than a second reading.
 - To see the checks, use `gh pr checks NUMBER`, and `gh run view ID --log-failed` for what went wrong.
 - Before a merge, see that the sign-off names the reviewer that the issue asks for, and not the builder.
-- After a merge, wait for the run on `main`: `gh run list --branch main --limit 1`.
+- After a merge, find `main after #NUMBER` with `gh run list --workflow after-merge.yml --event pull_request_target --limit 50`. Wait for that run with `gh run watch ID --exit-status`. If it is missing or red, stop before the next merge.
 - For a guarded folder, ask the owner in your session, once the second model has signed off, and write the same on the pull request. Say in at most five lines what changes for people, how it was shown, what the second model found, and what could still go wrong.
 - If something in the plan does not work out, say so early, and propose a smaller issue or a decision record.
 - When Claude or ChatGPT is close to its limit, hand out nothing new on that plan. An issue that stops halfway costs more than one that starts later.
