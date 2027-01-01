@@ -2,7 +2,8 @@
 import { z } from 'zod'
 
 import { day as realDay, type Day } from './day.ts'
-import type { DeviceId, EntryId } from './id.ts'
+import type { BookId, DeviceId, EntryId } from './id.ts'
+import { isRecord } from './json.ts'
 
 // Zod would otherwise build code from text wherever the engine allows it, and check in two ways
 z.config({ jitless: true })
@@ -29,8 +30,9 @@ export const LAST = Date.UTC(2200, 0) - 1
 export const whole = (least: number, most: number, line: Line = 'part') =>
   z.int().min(least, line).max(most, line)
 
-/** Text of 1 up to so many characters, counted as JavaScript counts them */
-export const text = (most: number) => z.string().min(1, 'name').max(most, 'name')
+/** Text of 1 up to so many characters. Most emoji are two, as in `.length`, but one in the limits that Zod has */
+export const text = (most: number, line: Line = 'name') =>
+  z.string().refine((held) => held.length >= 1 && held.length <= most, line)
 export const word = text(100)
 
 /** One of a few words. Any other is passed over and reads as undefined. `must` can name each of them */
@@ -42,7 +44,14 @@ export const oneOf = <Word extends string>(...words: Word[]) =>
 
 export const hex = (length: number) => z.string().regex(new RegExp(`^[0-9a-f]{${length}}$`))
 export const entry = hex(32) as unknown as z.ZodType<EntryId>
+export const entryOrBook = hex(32) as unknown as z.ZodType<EntryId | BookId>
 export const device = hex(32) as unknown as z.ZodType<DeviceId>
+
+/** Values under any names. It hands back what came, because the objects of Zod pass over the name `__proto__` */
+export const named = <Held>(as: z.ZodType<Held>) =>
+  z.custom<Readonly<Record<string, Held>>>(
+    (held) => isRecord(held) && Object.values(held).every((one) => as.safeParse(one).success),
+  )
 
 const isDay = (held: string): boolean => {
   try {

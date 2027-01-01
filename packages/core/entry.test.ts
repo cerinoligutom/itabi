@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 
 import { readEntry, writeEntry, type Reading } from './entry.ts'
+import { bookId, deviceId, entryId } from './id.ts'
 import { canonical } from './json.ts'
 import { roleIn, type Entry } from './kinds.ts'
 import { entry as anId, oneOf } from './shapes.ts'
@@ -206,12 +207,16 @@ describe('what this version does not know', () => {
 })
 
 describe('a higher form', () => {
-  test.each([2, 2 ** 53 - 1])('is kept and nothing else in it is looked at: %d', (form) => {
-    const text = `{"form":${form}, "form":${form},"x":[null,0.5,1e300]}`
-    expect(readEntry(text, {})).toEqual({ text, state: 'newer' })
-  })
+  // The number counts as it is read, rounded to 64 bits
+  test.each(['2', '9007199254740991', '9007199254740991.1', '1.99999999999999999'])(
+    'is kept and nothing else in it is looked at: %s',
+    (form) => {
+      const text = `{"form":${form}, "form":${form},"x":[null,0.5,1e300]}`
+      expect(readEntry(text, {})).toEqual({ text, state: 'newer' })
+    },
+  )
 
-  test.each(['9007199254740992', '1e+300', '1.5', '-0'])(
+  test.each(['9007199254740992', '9007199254740991.6', '1e+300', '1.5', '-0'])(
     'is not %s, which no text can hold',
     (form) => {
       const text = TEN.snack.text.replace('"form":1', `"form":${form}`)
@@ -266,6 +271,11 @@ describe('a text that cannot be right', () => {
       expect(change('correct', { set })).toMatchObject({ state: 'wrong', line: 'text' })
     }
     expect(change('correct', {}, { set: { a: null } })).toMatchObject({ line: 'text' })
+    const named = JSON.parse('{"__proto__":null}') as Parts
+    expect(change('correct', { set: named }).state).toBe('right')
+    for (const more of [{ set: { fee: named } }, { was: named }, named]) {
+      expect(change('correct', more)).toMatchObject({ state: 'wrong', line: 'text' })
+    }
   })
 
   test('is still read as far as it goes, and the last of two parts holds', () => {
@@ -292,9 +302,10 @@ describe('the limits', () => {
   const clock = (part: string) => (held: unknown) =>
     change('expense', {}, { written: { ...written, [part]: held } })
   const part = (kind: Name, name: string) => (held: unknown) => change(kind, { [name]: held })
+  // Each cake is two characters, as in .length
   const text = (most: number): [string[], string[]] => [
     ['a', 'a'.repeat(most), '🍰'.repeat(most / 2)],
-    ['', 'a'.repeat(most + 1)],
+    ['', 'a'.repeat(most + 1), `${'🍰'.repeat(most / 2)}a`],
   ]
   const ids = Array.from({ length: 20 }, (_, at) => String(at).padStart(32, '0'))
   const days = ['1900-01-01', '2028-02-29', '2199-12-31']
@@ -460,15 +471,52 @@ describe('the limits', () => {
     }
   })
 
-  test('on `was`: each value is an ID, also for a part that is not known', () => {
-    expect(change('correct', { was: { final: A } }).state).toBe('right')
-    expect(change('correct', { was: { final: 7 } })).toMatchObject({ line: 'part' })
+  test.each(['final', '__proto__', 'constructor', 'toString', '7'])(
+    'on `was`: each value is an ID, also for a part that is not known: %s',
+    (name) => {
+      const was = (held: unknown) =>
+        change('correct', { was: JSON.parse(`{"${name}":${JSON.stringify(held)}}`) })
+      expect(was(A).state).toBe('right')
+      for (const held of [7, 'x', [A], {}, true]) {
+        expect(was(held)).toMatchObject({ state: 'wrong', line: 'part' })
+      }
+    },
+  )
+
+  test('on a kind and on what `must` names: 100 characters, as in .length', () => {
+    const [[, most, cakes], [, ...beyond]] = text(100)
+    for (const held of [most, cakes]) {
+      expect(read(held!, {}).state).toBe('unknown')
+      expect(change('expense', {}, { must: [held] }).state).toBe('missing')
+    }
+    for (const held of beyond) {
+      expect(read(held, {})).toMatchObject({ state: 'wrong', line: 'name' })
+      expect(change('expense', {}, { must: [held] })).toMatchObject({
+        state: 'wrong',
+        line: 'name',
+      })
+    }
   })
 
   test('name the line that stands first in the table', () => {
     const many = { alike: [B, A], amount: peso(-1), day: 'x', name: '' }
     expect(change('expense', many)).toMatchObject({ line: 'amount' })
     expect(change('expense', { ...many, amount: peso(1) })).toMatchObject({ line: 'day' })
+  })
+})
+
+describe('a correction of the book itself', () => {
+  // “pnpm types” checks this one too: `of` takes either ID, and can be compared with either
+  test('has the ID of the book in `of`', () => {
+    let next = 0
+    const random = (length: number) => new Uint8Array(length).fill(++next)
+    const [book, main, by] = [bookId(random), entryId(random), deviceId(random)]
+    const body = { of: book, set: { main }, was: {} }
+    const entry: Entry = { body, by, form: 1, kind: 'correct', written }
+    const reading = readEntry(writeEntry(entry, {}), {})
+    if (reading.state !== 'right' || reading.entry.kind !== 'correct') throw new Error('not right')
+    expect(reading.entry.body.of === book).toBe(true)
+    expect(reading.entry.body.of === main).toBe(false)
   })
 })
 
@@ -534,6 +582,22 @@ describe('whatever comes', () => {
     )
   })
 
+  // A check that compares the length of anything would fail here, because this one cannot become a number
+  test.each(Object.entries(BODIES))('%s takes a strange length for what it is', (kind, body) => {
+    const strange = { length: { toString: 7, valueOf: 7 } }
+    for (const part of Object.keys(body)) {
+      const state = part === 'set' ? 'right' : 'wrong'
+      expect(change(kind as Name, { [part]: strange }), part).toMatchObject({ state })
+    }
+    for (const more of [
+      { must: strange },
+      { kind: strange },
+      { written: { ...written, zone: strange } },
+    ]) {
+      expect(change(kind as Name, {}, more)).toMatchObject({ state: 'wrong' })
+    }
+  })
+
   test('names of the language itself are names like any other', () => {
     for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
       const text = TEN.snack.text.replace('{"account"', `{"${name}":{"amount":1},"account"`)
@@ -543,7 +607,15 @@ describe('whatever comes', () => {
       expect(reading.state).toBe('right')
       expect(reading).toHaveProperty('entry.body.amount.minor', 26500)
       const set = JSON.parse(`{"${name}":"${A}"}`) as Parts
-      expect(change('correct', { set, was: set }).state).toBe('right')
+      const correction = change('correct', { set, was: set })
+      if (correction.state !== 'right') throw new Error('not right')
+      // Nothing of a correction gets lost on the way
+      expect(canonical(correction.entry)).toBe(correction.text)
+      expect(writeEntry(correction.entry, {})).toBe(correction.text)
+      // And nothing that is not known is left out in silence
+      const odd = (parts: Parts) => JSON.parse(canonical(whole('putback', parts))) as Entry
+      const more = JSON.parse(`{"of":"${A}","${name}":7}`) as Parts
+      expect(() => writeEntry(odd(more), {})).toThrow(RangeError)
     }
   })
 })

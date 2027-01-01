@@ -34,8 +34,11 @@ const check = <Held>(as: z.ZodType<Held>, value: unknown): { line: Line } | { he
   return { line: LINES.find((line) => found.includes(line)) ?? 'part' }
 }
 
-const holdsNull = (value: unknown): boolean =>
-  value === null || (typeof value === 'object' && Object.values(value).some(holdsNull))
+// Whether null stands anywhere but right inside `set`. It makes no copy, because one can lose the name `__proto__`
+const holdsNull = (value: unknown, set: unknown): boolean =>
+  typeof value === 'object' &&
+  (value === null ||
+    Object.values(value).some((held) => (held !== null || value !== set) && holdsNull(held, set)))
 
 // Points 1 to 4 of section 1. null may stand only right inside the `set` of a `body`
 const isWrittenRight = (value: unknown, text: string): boolean => {
@@ -44,11 +47,8 @@ const isWrittenRight = (value: unknown, text: string): boolean => {
   } catch {
     return false
   }
-  if (!isRecord(value) || !isRecord(value.body) || !isRecord(value.body.set)) {
-    return !holdsNull(value)
-  }
-  const set = Object.values(value.body.set).filter((held) => held !== null)
-  return !holdsNull({ ...value, body: { ...value.body, set } })
+  const set = isRecord(value) && isRecord(value.body) ? value.body.set : undefined
+  return !holdsNull(value, isRecord(set) ? set : undefined)
 }
 
 /**

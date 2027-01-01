@@ -5,7 +5,7 @@ import * as shapes from './shapes.ts'
 /** Describes kinds by name: what the `body` of each one holds */
 export type Kinds = Readonly<Record<string, z.ZodObject>>
 
-const { amount, balance, BILLION, entry, list, oneOf, text, whole, word } = shapes
+const { amount, balance, BILLION, entry, list, named, oneOf, text, whole, word } = shapes
 
 const log = {
   account: entry,
@@ -43,7 +43,7 @@ export const KINDS = {
     knew: list(entry),
   }),
   // What `set` may hold depends on the kind of the entry in `of`, so that is not looked at here
-  correct: z.object({ of: entry, set: z.looseObject({}), was: z.object({}).catchall(entry) }),
+  correct: z.object({ of: shapes.entryOrBook, set: named(z.unknown()), was: named(entry) }),
   remove: z
     .object({
       fixes: list(entry).optional(),
@@ -78,14 +78,14 @@ export const written = z.object({
   number: whole(1, BILLION, 'clock'),
   offset: whole(-1440, 1440, 'clock'),
   tick: whole(0, BILLION, 'clock'),
-  zone: z.string().min(1, 'clock').max(60, 'clock'),
+  zone: text(60, 'clock'),
 })
 export type Written = z.output<typeof written>
 
 /** What every entry holds */
 export const frame = z
   .object({
-    body: z.looseObject({}),
+    body: named(z.unknown()),
     by: shapes.device,
     form: z.literal(1),
     kind: word,

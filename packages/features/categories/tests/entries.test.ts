@@ -32,6 +32,9 @@ describe('the kinds of categories', () => {
     ['with an icon from the set', '"emoji":"🍰"', '"name":"cake"'],
     ['with both, which shows none', '"emoji":"🍰"', '"emoji":"🍰","name":"cake"'],
     ['with an icon of a kind that is not known', '"emoji":"🍰"', '"image":"x"'],
+    ['with the longest name', '"Cakes"', `"${'🍰'.repeat(100)}"`],
+    ['with the longest colour', 'orange', '🍰'.repeat(50)],
+    ['with the longest emoji', '🍰', '🍰'.repeat(50)],
     ['for something that is not known', 'spending', 'saving'],
     [
       'that names its words in `must`',
@@ -51,6 +54,11 @@ describe('the kinds of categories', () => {
     ['name', '"Cakes"', `"${'a'.repeat(201)}"`],
     ['name', 'orange', 'a'.repeat(101)],
     ['name', '🍰', ''],
+    // Each cake is two characters, as in .length
+    ['name', '"Cakes"', `"${'🍰'.repeat(100)}a"`],
+    ['name', 'orange', `${'🍰'.repeat(50)}a`],
+    ['name', '🍰', `${'🍰'.repeat(50)}a`],
+    ['name', '"emoji":"🍰"', `"name":"${'🍰'.repeat(50)}a"`],
   ])('refuse, by the line “%s”, %s turned into %s', (line, from, to) => {
     expect(cakes(from, to)).toMatchObject({ state: 'wrong', line })
   })
