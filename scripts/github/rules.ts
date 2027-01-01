@@ -40,6 +40,7 @@ export const RULES = {
       type: 'pull_request',
       parameters: {
         required_approving_review_count: 0,
+        required_reviewers: [],
         require_code_owner_review: false,
         dismiss_stale_reviews_on_push: true,
         require_last_push_approval: false,
@@ -51,6 +52,7 @@ export const RULES = {
       type: 'required_status_checks',
       parameters: {
         strict_required_status_checks_policy: false,
+        do_not_enforce_on_create: false,
         required_status_checks: [
           { context: 'main / checks', integration_id: ACTIONS },
           { context: 'main / agreement', integration_id: ACTIONS },
