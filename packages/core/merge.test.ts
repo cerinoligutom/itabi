@@ -53,8 +53,7 @@ const open = (texts: Texts, held: string[] = []) => {
   return {
     ...journal,
     now: (name: string) => journal.entries.get(id(name))?.now.body,
-    setter: (name: string, part: string) =>
-      setterOf(id(name), journal.entries.get(id(name))!, part),
+    setter: (name: string, part: string) => setterOf(journal, id(name), part),
     isThere: (name: string) => journal.entries.get(id(name))?.isThere,
     isOut: (name: string) => journal.removed.out.has(id(name)),
     by: (name: string) => journal.removed.by.get(id(name)),
@@ -183,6 +182,54 @@ describe('a correction', () => {
       expect(changes.map(({ was }) => was)).toEqual([undefined, undefined])
       expect(changes.map((one) => one.part).toSorted()).toEqual(['amount', part].toSorted())
     }
+  })
+
+  test.each<[string, string, unknown, unknown]>([
+    ['a part that is not known', 'later', 'first', 'next'],
+    ['a part named __proto__', '__proto__', { minor: 1 }, { minor: 2 }],
+    ['a part named constructor', 'constructor', 'first', 'next'],
+    ['a word that is not known', 'type', 'credit', 'loan'],
+    ['a part that is known', 'name', 'first', 'next'],
+  ])(
+    'is named as what set a part, and the entry itself once it is taken out: %s',
+    (_, part, first, next) => {
+      // Of a part that stands there twice, the later one is read
+      const known = JSON.stringify({ balance: money(5), name: 'A', type: 'hand' }).slice(0, -1)
+      const body = JSON.parse(`${known},"${part}":${JSON.stringify(first)}}`)
+      const typed = ['A', write('account', body, 10)] as const
+      const set = JSON.parse(`{"${part}":${JSON.stringify(next)}}`)
+      const fix = ['fix', correct('A', set, 11)] as const
+      const cut = ['cut', remove(['fix'], 12)] as const
+      const setters = [[typed], [typed, fix], [typed, fix, cut]].map((texts) =>
+        open(texts).setter('A', part),
+      )
+      expect(setters).toEqual([id('A'), id('fix'), id('A')])
+      // What is not known is still left out of what the part holds
+      const holds = open([typed, fix]).now('A')!
+      const held = Object.hasOwn(holds, part) ? holds[part as never] : undefined
+      expect(held).toBe(part === 'name' ? next : undefined)
+    },
+  )
+
+  test('is named for a part that it empties, and nobody for one that was never set', () => {
+    for (const part of ['note', 'later', '__proto__', 'constructor']) {
+      expect(open([['A', spend(10)]]).setter('A', part)).toBeUndefined()
+    }
+    const emptied: Texts = [A, ['one', correct('A', { note: null, later: null }, 11)]]
+    for (const part of ['note', 'later']) expect(open(emptied).setter('A', part)).toBe(id('one'))
+    const filled: Texts = [
+      ['A', spend(10)],
+      ['one', correct('A', { later: 1 }, 11)],
+    ]
+    expect(open(filled).setter('A', 'later')).toBe(id('one'))
+    const back = open([...filled, ['cut', remove(['one'], 12)]])
+    expect(back.setter('A', 'later')).toBeUndefined()
+  })
+
+  test('of an entry that does not count is not named, and neither is that entry', () => {
+    const wrong = ['A', spend(10, { amount: money(-1), later: 1 })] as const
+    const { setter } = open([wrong, ['one', correct('A', { later: 2 }, 11)]])
+    expect([setter('A', 'later'), setter('gone', 'later')]).toEqual([undefined, undefined])
   })
 
   test('that cannot be right sets nothing', () => {

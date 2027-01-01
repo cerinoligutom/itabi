@@ -178,14 +178,28 @@ export type Journal<Features extends Kinds = {}> = {
   readonly removed: Removed
 }
 
-/** The entry that set what a part holds now. Undefined if nothing had */
+/**
+ * The entry that set what a part holds now, for the `was` of a correction. Also for a part or a word that this
+ * version does not know, which `now` leaves out. Undefined if nothing had set it, or if the entry does not count.
+ */
 export const setterOf = (
+  {
+    entries,
+    checked,
+  }: {
+    readonly entries: ReadonlyMap<EntryId, Pick<Merged, 'changes'>>
+    readonly checked: ReadonlyMap<EntryId, Pick<Checked, 'raw'>>
+  },
   id: EntryId,
-  { typed, changes }: Pick<Merged<Kinds>, 'typed' | 'changes'>,
   part: string,
-): EntryId | undefined =>
-  changes.findLast((one) => one.isThere && one.part === part)?.by ??
-  (Object.hasOwn(typed.body, part) ? id : undefined)
+): EntryId | undefined => {
+  const entry = entries.get(id)
+  const last = entry?.changes.findLast((one) => one.isThere && one.part === part)
+  if (!entry || last) return last?.by
+  // Only the text as it came still has the parts that are not known
+  const body = checked.get(id)?.raw?.body
+  return isRecord(body) && Object.hasOwn(body, part) ? id : undefined
+}
 
 /**
  * Works out what is there and what holds now, from what readEntry() gave for everything that arrived. The order
