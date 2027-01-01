@@ -22,7 +22,7 @@ Everything that is planned, in progress or done stands on GitHub, in issues and 
 ## From issue to merge
 
 1. **Ready.** An issue is ready when nothing blocks it any more. The orchestrator takes one from the current milestone and labels it `in-progress`.
-2. **Build.** One worker gets one issue, in a worktree of its own. It reads the issue and the rules, writes the test, then the code, and runs `pnpm check`. Before the review, it lists under “Proof” what each part it changed accepts, refuses and promises, with the test for each line. For a guide, it follows the steps once as they are written.
+2. **Build.** One worker gets one issue, in a worktree of its own. It reads the issue and the rules, writes the test, then the code, and runs `pnpm check`. Before the review, it lists under “Proof” what each part it changed accepts, refuses and promises, with the test for each line. For a guide, it follows the steps once as they are written. Steps that only the owner may do, such as changing a setting, it does not run. It tries what comes closest, such as a preview that changes nothing, and says which steps nobody tried.
 3. **Pull request.** The worker opens it and fills in the template. When it is opened, it gets the owner as assignee, the milestone of its issue, the labels of its issue that name the area, and `guarded` if its issue has it or the change touches a guarded folder. The labels for the state stay on the issue. The issue is now `in-review`. For a fork, the owner first allows the checks to run under “Review deployments” → `fork`, on the run. A guarded change still needs its own approval in step 6.
 4. **Review.** A second model reads the change in a new session, without having seen how it came about. It writes what it found, or signs off.
 5. **Fix.** The builder settles every finding, with a change or with a reason. After two rounds without a sign-off, one more is allowed if everything found earlier is settled and what is left is small. The orchestrator tells the owner. If that round ends without a sign-off as well, the orchestrator gives the change to the other model, one effort higher. Where no third round is allowed, the orchestrator stops after two. It splits the issue, or gives it to the other model one effort higher.
@@ -44,10 +44,11 @@ Read the issue first, then the change, then the code around it. Look for what th
 
 - something wrong that ordinary use, an ordinary mistake or an attacker could cause
 - a test that would miss it
+- a breach of a rule in `AGENTS.md`, `docs/architecture.md` or `docs/sync-rules.md`, or anything in the list above, even if the result is right
 - a point of the issue that is missing, or a change that goes beyond it
 - a sentence that is not true, or that would leave somebody stuck
 
-Everything else goes into the report. A later round looks at what changed since, and at what that touches. If you still come across something wrong elsewhere, say so: nobody signs off what they think is wrong.
+Everything else goes into the report. A later round first checks every finding that was open, and whether its change or its reason settles it. Then it looks at what changed since, and at what that touches. If you still come across something wrong elsewhere, say so: nobody signs off what they think is wrong.
 
 A finding says where it is, what goes wrong for a person, and how to see it happen. Matters of taste stay out. Try to break the change yourself before you believe its tests.
 
