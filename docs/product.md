@@ -25,7 +25,7 @@ An account’s type decides what the app asks for. Income and the minimum to kee
 
 Nothing in the app assumes pesos or dollars. Each account has its own currency, and one main currency, picked in setup, is used for totals, budgets and free to spend.
 
-- **Account currency:** chosen when the account is added, and fixed once it has entries.
+- **Account currency:** chosen when the account is added, and fixed from then on.
 - **What is kept:** each entry keeps the amount that really moved, the amount charged if that was in another currency, and the day’s exchange rate. Past reports use that rate, so they do not shift when rates do.
 - **Totals that mix currencies:** they use today’s rate and say “about”. When a rate change alone makes a balance worth more or less, reports show that on its own line, never as income or spending.
 - **Changing the main currency:** this changes how totals are shown and nothing else. A budget keeps the currency it was set in.
@@ -42,7 +42,7 @@ Banks rarely convert at the market rate, so the app estimates the amount first a
 | Arrived    | Types what the other account received, such as ₱11,452.60 | Shows the real rate and the gap to the market rate, and learns from it for the next estimate |
 
 - **Exact amount already known:** it can be typed when sending, which skips the wait.
-- **Fees:** an optional amount, saved as its own expense.
+- **Fees:** an optional amount, saved inside the transfer. It is shown and counted as an expense, with a category of its own.
 - **Other entries:** purchases, income, repeating items and card payments in another currency go through the same estimate and final amount.
 - **Rates:** [Frankfurter](https://www.frankfurter.dev/docs/) comes first. It is free, can be self-hosted and covers 219 currencies. One setting on the server switches to another source, and past entries keep the rate they were saved with. The server sends every device the same daily table, so it never learns which currencies someone uses. Without a connection the last known rate is used, and a rate can always be typed. A rate that jumps by more than 10% in a day waits for a yes, and estimates learn only from final amounts within 15% of the market rate.
 
