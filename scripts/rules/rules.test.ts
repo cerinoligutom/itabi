@@ -5,7 +5,7 @@ import { basename } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { guarded, read } from '../guarded/guarded.ts'
-import { lab, workflows } from './lab.ts'
+import { lab, own, workflows } from './lab.ts'
 
 let open: ReturnType<typeof lab>[] = []
 const trial = (files?: Record<string, string>) => {
@@ -81,8 +81,9 @@ describe('code that breaks a rule is refused', () => {
       "packages/features/budgets/a.ts(1,18): error TS2304: Cannot find name 'window'",
       {
         'packages/features/budgets/a.ts': 'export const a = window\n',
-        'packages/features/budgets/tsconfig.json':
-          '{ "extends": "../../tsconfig.json", "compilerOptions": { "lib": ["es2024", "dom"] }, "include": ["."] }',
+        'packages/features/budgets/tsconfig.json': own('../../tsconfig.json', {
+          lib: ['es2024', 'dom'],
+        }),
       },
     ],
     [
@@ -112,22 +113,6 @@ describe('code that breaks a rule is refused', () => {
           'packages/parts/encryption/index.ts',
           'utf8',
         ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
-      },
-    ],
-    [
-      'a new package that nobody thought of',
-      'types',
-      'packages/later/deep: no tsconfig.json covers its types',
-      { 'packages/later/deep/a.ts': 'export const a = 1\n' },
-    ],
-    [
-      'a package that leaves out a file of its own',
-      'types',
-      'packages/later: no tsconfig.json covers its types',
-      {
-        'packages/later/a.ts': 'export const a = 1\n',
-        'packages/later/b.ts': "export { a } from './a.ts'\n",
-        'packages/later/tsconfig.json': '{ "extends": "../tsconfig.json", "include": ["b.ts"] }',
       },
     ],
     [
@@ -195,6 +180,150 @@ describe('code that breaks a rule is refused', () => {
     const result = trial(files).run(command, [...args])
     expect(result.taken).toBe(false)
     expect(result.says).toContain(says)
+  })
+})
+
+describe('nothing in the packages escapes the check of types', () => {
+  const WRONG = "export const a: number = 'a'\n"
+  const BROWSER = { lib: ['es2024', 'dom'] }
+  const check = (files: Record<string, string>) => {
+    const made = trial(files)
+    const [command, args] = CHECKS.types
+    return { ...made, ...made.run(command, [...args]) }
+  }
+
+  test.each<[string, string[], Record<string, string>]>([
+    [
+      'a file that no tsconfig.json names',
+      [
+        'packages/later/deep/a.ts: no tsconfig.json',
+        'packages/half/a.ts: no tsconfig.json',
+        'packages/parts/encryption/.fixtures/value.ts: no tsconfig.json',
+        'packages/parts/encryption/.probe.test.ts: no tsconfig.json',
+      ],
+      {
+        'packages/later/deep/a.ts': WRONG,
+        // It is imported, but not named
+        'packages/half/a.ts': 'export const a = 1\n',
+        'packages/half/b.ts': "export { a } from './a.ts'\n",
+        'packages/half/tsconfig.json': own('../tsconfig.json', {}, ['b.ts']),
+        'packages/parts/encryption/.fixtures/value.ts': WRONG,
+        'packages/parts/encryption/.probe.test.ts': WRONG,
+      },
+    ],
+    [
+      'a tsconfig.json that loosens a setting',
+      [
+        'packages/blind/tsconfig.json: “noCheck” differs',
+        'packages/loose/tsconfig.json: “noUncheckedIndexedAccess” differs',
+        'packages/alone/tsconfig.json: “noEmit” differs',
+      ],
+      {
+        'packages/blind/a.ts': WRONG,
+        'packages/blind/tsconfig.json': own('../tsconfig.json', { noCheck: true }),
+        'packages/loose/a.ts': 'export const a = (all: string[]): string => all[0]\n',
+        'packages/loose/tsconfig.json': own('../tsconfig.json', {
+          noUncheckedIndexedAccess: false,
+        }),
+        'packages/alone/a.ts': 'export const a = 1\n',
+        'packages/alone/tsconfig.json':
+          '{ "compilerOptions": { "lib": ["es2024"], "types": [] }, "include": ["."] }',
+      },
+    ],
+    [
+      'declarations of our own, which tsc does not check',
+      ['a.d.ts: write it as a .ts file', 'b.d.mts: write it as a .ts file', '\nc.d.ts: write it'],
+      {
+        'c.d.ts': 'export type C = NotDefinedHere\n',
+        'packages/parts/encryption/c.ts': "export type { C } from '../../../c.d.ts'\n",
+        'packages/parts/encryption/a.d.ts': 'export type A = NotDefinedHere\n',
+        'packages/parts/encryption/b.d.mts': 'export type B = NotDefinedHere\n',
+      },
+    ],
+    [
+      'a Vue file, which tsc cannot read',
+      ['packages/design/A.vue: tsc cannot check it'],
+      { 'packages/design/A.vue': '<template>\n  <p>A</p>\n</template>\n' },
+    ],
+    [
+      'a comment that switches the check off',
+      ['sync/a.ts: @ts-nocheck', 'sync/b.ts: @ts-ignore'],
+      {
+        'packages/parts/sync/a.ts': `// @ts-nocheck\n${WRONG}`,
+        'packages/parts/sync/b.ts': `// @ts-ignore\n${WRONG}`,
+      },
+    ],
+    [
+      'roles that only the server names',
+      ['packages/roles/a.ts: packages/tsconfig.json has to name it'],
+      {
+        'packages/roles/a.ts': 'export const a = process.platform\n',
+        'packages/tsconfig.json': readFileSync('packages/tsconfig.json', 'utf8').replace(
+          ', "roles"',
+          '',
+        ),
+        'packages/server/tsconfig.json': own('../tsconfig.json', { types: ['node'] }, [
+          '.',
+          '../roles',
+        ]),
+      },
+    ],
+    [
+      'a wrong type in code for the browser and in its test',
+      ['sync/a.ts(1,14): error TS2322', 'sync/a.test.ts(3,14): error TS2322'],
+      {
+        'packages/parts/sync/a.ts': WRONG,
+        'packages/parts/sync/a.test.ts': `import './a.ts'\n\n${WRONG}`,
+      },
+    ],
+    [
+      'a browser in the scripts',
+      ["scripts/a.ts(1,18): error TS2584: Cannot find name 'document'"],
+      { 'scripts/a.ts': 'export const a = document\n' },
+    ],
+  ])('refused: %s', (_, says, files) => {
+    const result = check(files)
+    expect(result.taken).toBe(false)
+    for (const one of says) expect(result.says).toContain(one)
+  })
+
+  test('nothing is written, whatever a tsconfig.json asks for', () => {
+    const { run } = check({
+      'packages/alone/a.ts': 'export const a = 1\n',
+      'packages/alone/tsconfig.json':
+        '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
+    })
+    expect(run('ls', ['packages/alone']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
+  })
+
+  test('taken: a test in Node of code for the browser, and a file of ours called lib.dom.ts', () => {
+    expect(
+      check({
+        'packages/core/lib.dom.ts': 'export const a = 1\n',
+        'packages/parts/sync/tsconfig.json': own('../../tsconfig.json', BROWSER),
+        'packages/parts/sync/a.ts':
+          'export const title = (): string => document.title\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
+        'packages/parts/sync/a.test.ts':
+          "import { expectTypeOf } from 'vitest'\n\nimport type { title } from './a.ts'\n\nexpectTypeOf<typeof title>().returns.toEqualTypeOf<string>()\nexport const a = process.platform\n",
+      }),
+    ).toMatchObject({ taken: true })
+  })
+
+  test('the core, the features and the roles get only the language', () => {
+    const { compilerOptions } = JSON.parse(
+      trial().run('tsc', ['-p', 'packages', '--showConfig']).says,
+    )
+    expect(compilerOptions).toMatchObject({ lib: ['es2024'], types: [] })
+  })
+
+  test('without tsc it says what to do', () => {
+    const { run } = trial()
+    const result = run('sh', [
+      '-c',
+      `PATH=/usr/bin:/bin "${process.execPath}" scripts/types/check.ts`,
+    ])
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain('pnpm install')
   })
 })
 

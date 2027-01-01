@@ -1,6 +1,5 @@
 {
-  // The tests of every package run in Node, so they are checked here and not with the code they test
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "lib": ["es2024"], "types": ["node"] },
-  "include": [".", "../packages/**/*.test.ts"]
+  "include": ["."]
 }

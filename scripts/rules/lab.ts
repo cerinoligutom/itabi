@@ -20,6 +20,7 @@ export const workflows = (folder = '.github/workflows') =>
 
 const CONFIG = [
   '.dependency-cruiser.cjs',
+  '.gitignore',
   '.jscpd.json',
   '.oxfmtrc.json',
   '.oxlintrc.json',
@@ -34,8 +35,8 @@ const CONFIG = [
   'tsconfig.base.json',
 ]
 
-const own = (base: string, options: object) =>
-  JSON.stringify({ extends: base, compilerOptions: options, include: ['.'] })
+export const own = (base: string, options: object, include = ['.']) =>
+  JSON.stringify({ extends: base, compilerOptions: options, include })
 
 /** What every trial starts from. It breaks no rule */
 const BASE = {
@@ -79,5 +80,7 @@ export const lab = (files: Record<string, string> = {}) => {
     })
     return { taken: status === 0, says: `${stdout}\n${stderr}` }
   }
+  // The check of types asks git which files there are
+  run('git', ['init', '-q'])
   return { put, run, close: () => rmSync(folder, { recursive: true, force: true }) }
 }
