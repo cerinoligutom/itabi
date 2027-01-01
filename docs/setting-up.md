@@ -26,9 +26,11 @@ node scripts/github/apply.ts --go    # does it
 
 Check that “Workflows come from main” is active under Settings → Actions → Policies and that Settings → Rules requires `main / checks`, `main / agreement`, `main / owner` and `second-model`.
 
-- **If the script stops halfway,** merge nothing. Fix the refused step and run it again.
-- **To go back** to checks that a pull request brings along, keep merges paused. Under Settings → Rules, require `checks`, `agreement` and `owner` from GitHub Actions, plus `second-model`. Remove “Workflows come from main” under Settings → Actions → Policies. Then open a pull request that brings back `.github/workflows/checks.yml` and lets `scripts/rules/workflow.test.ts` allow it, both as they were before the commit that `git log --diff-filter=D -- .github/workflows/checks.yml` names. It runs its own checks, so it can merge. Until the script has run again, any pull request can bring checks that pass by themselves.
-- **If `from-main.yml` itself breaks,** its repair is judged by the broken copy on `main`. Only the owner can suspend the affected rule under Settings → Rules for that one reviewed repair. Run the script again straight away and check a fresh commit.
+While a rule is missing or weaker, merge nothing. Before you take one away, turn auto-merge off where it waits and cancel the runs that still wait (`gh run list --status waiting`, `gh run cancel ID`). Once the rules are whole, also after the first run of the script, every pull request that was open under weaker ones needs a new commit, and fresh checks, sign-off and any approval, before anything merges. Old results stay on a commit and would still count.
+
+- **If the script stops halfway,** fix the refused step and run it again.
+- **To go back** to checks that a pull request brings along: under Settings → Rules, require `checks`, `agreement` and `owner` from GitHub Actions, plus `second-model`. Remove “Workflows come from main” under Settings → Actions → Policies. Then open a pull request that brings back `.github/workflows/checks.yml` and lets `scripts/rules/workflow.test.ts` allow it, both as they were before the commit that `git log --diff-filter=D -- .github/workflows/checks.yml` names. It runs its own checks, so it can merge. Until the script has run again, any pull request can bring checks that pass by themselves. Once the trouble is over, run it, and take the file and its allowance out in the next pull request, or its refused runs show in red.
+- **If `from-main.yml` itself breaks,** its repair is judged by the broken copy on `main`. Only the owner can suspend the affected rule under Settings → Rules for that one reviewed repair. Run the script again straight away.
 - **[Renovate](https://github.com/apps/renovate)** brings new versions of packages. Install it for this repository only. It can wait until the app has some.
 
 ## 3. Orca

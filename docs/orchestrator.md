@@ -69,7 +69,7 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 ## While they work
 
 - Answer a question from `docs/` and the issue. If the answer is not there, ask the owner. Do not guess, and do not let a worker guess.
-- Send findings back to the worker that built the change, not to a new one.
+- Send findings back to the worker that built the change, not to a new one, until step 5 of `docs/how-we-work.md` gives the change to the other model.
 - Read reports, not whole changes. Your view of the whole is worth more than a second reading.
 - To see the checks, use `gh pr checks NUMBER`, and `gh run view ID --log-failed` for what went wrong.
 - Before a merge, see that the sign-off names the reviewer that the issue asks for, and not the builder.

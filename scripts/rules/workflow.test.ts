@@ -338,6 +338,7 @@ test('only a merge rechecks main, independently of later edits', () => {
     expect(run(merged, { MERGE }).status).toBe(0)
     expect(git('rev-parse', 'HEAD')).toBe(MERGE)
     expect(readFileSync(calls, 'utf8').trim()).toBe('install --frozen-lockfile\ncheck')
+    for (const FAIL of ['install', 'check']) expect(run(merged, { MERGE, FAIL }).status).not.toBe(0)
   } finally {
     git('switch', '-q', 'main')
   }
