@@ -23,7 +23,7 @@ Everything that is planned, in progress or done stands on GitHub, in issues and 
 
 1. **Ready.** An issue is ready when nothing blocks it any more. The orchestrator takes one from the current milestone and labels it `in-progress`.
 2. **Build.** One worker gets one issue, in a worktree of its own. It reads the issue and the rules, writes the test, then the code, and runs `pnpm check`.
-3. **Pull request.** The worker opens it and fills in the template. The issue is now `in-review`.
+3. **Pull request.** The worker opens it and fills in the template. The issue is now `in-review`. For a fork, the owner first allows the checks to run under “Review deployments” → `fork`. A guarded change still needs its own approval in step 6.
 4. **Review.** A second model reads the change in a new session, without having seen how it came about. It writes what it found, or signs off.
 5. **Fix.** The builder settles every finding, with a change or with a reason. After two rounds without a sign-off, the orchestrator stops. It splits the issue, or gives it to the other model one effort higher.
 6. **Approve.** Only for a guarded folder: the issue is now `needs-owner`. GitHub waits until the owner approves this very version, under “Review deployments” on the pull request. A new commit asks again.

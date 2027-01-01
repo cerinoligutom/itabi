@@ -57,8 +57,14 @@ for (const { what, method, path, body } of steps(
       console.log(
         `REFUSED  ${what}\n         ${String((error as { stderr?: string }).stderr).trim()}`,
       )
-      // Never install the new required checks without the event policy and both environments.
-      if (path.startsWith('/actions/policies') || path.startsWith('/environments/')) break
+      if (path.startsWith('/actions/policies')) break
+      if (path.startsWith('/environments/') || path.startsWith('/rulesets')) {
+        console.error(
+          'The policy is active. If the old rules still ask for checks, agreement and owner, ' +
+            'new commits cannot merge. Fix the refused step and run again. See docs/setting-up.md.',
+        )
+        break
+      }
       continue
     }
   }

@@ -1,40 +1,23 @@
 name: Checks from main
-run-name: '#${{ github.event.number }} at ${{ github.event.pull_request.head.sha }}'
+run-name: >-
+  ${{ github.event.action == 'closed' && github.event.pull_request.merged &&
+      format('main after #{0}', github.event.number) || format('PR #{0} ({1})', github.event.number, github.event.action) }}
 on:
   pull_request_target:
     branches: [main]
     types: [opened, edited, synchronize, reopened, closed]
 permissions: {}
+defaults:
+  run:
+    shell: bash
 concurrency:
-  group: from-main-${{ github.event.number }}
+  group: from-main-${{ github.event.number }}-${{ github.event.action == 'closed' }}
   cancel-in-progress: true
 
 jobs:
-  # This event runs on main. Attach fresh checks to the exact proposed commit.
-  # Only these two reporting jobs can write. Neither downloads any code.
-  start:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-latest
-    permissions:
-      checks: write
-    outputs:
-      checks: ${{ steps.open.outputs.checks }}
-      agreement: ${{ steps.open.outputs.agreement }}
-      owner: ${{ steps.open.outputs.owner }}
-    steps:
-      - id: open
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for name in checks agreement owner; do
-            id=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" --jq .id \
-              -f name="main / $name" -f head_sha=${{ github.event.pull_request.head.sha }} \
-              -f status=in_progress -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
-            echo "$name=$id" >> "$GITHUB_OUTPUT"
-          done
-
   inspect:
-    needs: start
+    name: main / agreement
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,12 +25,14 @@ jobs:
       guarded: ${{ steps.look.outputs.guarded }}
       merge: ${{ steps.look.outputs.merge }}
     steps:
-      - uses: actions/checkout@v7
+      - &main
+        uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: main
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version-file: package.json
           package-manager-cache: false
@@ -59,114 +44,102 @@ jobs:
         run: |
           git fetch --no-tags origin "refs/pull/$NUMBER/merge"
           merge=$(git rev-parse FETCH_HEAD)
-          test "$(git rev-parse "$merge^1")" = "$GITHUB_SHA"
+          base=$(git rev-parse "$merge^1")
+          # A rerun can have an old GITHUB_SHA. Use the main we just checked out.
+          test "$base" = "$(git rev-parse HEAD)"
           test "$(git rev-parse "$merge^2")" = "$PROPOSED"
           echo "merge=$merge" >> "$GITHUB_OUTPUT"
-          node scripts/guarded/check.ts "$GITHUB_SHA" "$merge"
-          # Read the agreement and signatures as text, never as paths or code from the change.
+          node scripts/guarded/check.ts "$base" "$merge"
           dir=$(mktemp -d)
           git show "$merge:AGREEMENT.md" > "$dir/AGREEMENT.md"
           git show "$merge:CONTRIBUTORS.md" > "$dir/CONTRIBUTORS.md"
           cd "$dir"
           node "$GITHUB_WORKSPACE/scripts/agreement/check.ts"
 
-  # pull_request_target does not wait for GitHub's usual fork run approval.
+  # This event does not wait for the usual permission to run code from a fork.
   fork:
     needs: inspect
     if: github.event.pull_request.head.repo.id != github.event.repository.id
     runs-on: ubuntu-latest
     environment: fork
+    env:
+      ENVIRONMENT: fork
     permissions:
       actions: read
-    steps:
+    steps: &review
       - env:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
-            --jq '.[] | select(.state == "approved" and .environments[].name == "fork") | .user.login' |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -er --arg name "$ENVIRONMENT" '.[] | select(.state == "approved" and .environments[].name == $name) | .user.login' |
             grep -ixF "$OWNER"
 
-  # The event policy also rules out push. Check main again on each completed merge.
+  # A skipped job counts as passed. Fail here if a fork was refused.
+  # The policy blocks push, so check main again when a merge closes the pull request.
   build:
+    name: main / checks
     needs: [inspect, fork]
     if: >-
-      !cancelled() &&
-      ((github.event.action == 'closed' && github.event.pull_request.merged) ||
-       (needs.inspect.result == 'success' &&
-        (github.event.pull_request.head.repo.id == github.event.repository.id || needs.fork.result == 'success')))
+      always() && (github.event.pull_request.state == 'open' ||
+      (github.event.action == 'closed' && github.event.pull_request.merged))
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: package.json
-          package-manager-cache: false
-      - name: Test on a fresh account with no runner credentials
-        shell: bash
-        env:
-          MERGE: ${{ needs.inspect.outputs.merge || github.event.pull_request.merge_commit_sha }}
+      - *main
+      - uses: pnpm/action-setup@v6
+      - *node
+      - env:
+          ACTION: ${{ github.event.action }}
+          INSPECTION: ${{ needs.inspect.result }}
+          LOCAL: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+          FORK: ${{ needs.fork.result }}
+          MERGE: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || needs.inspect.outputs.merge }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          sudo useradd --create-home candidate
-          stop=$(uuidgen)
-          echo "::stop-commands::$stop"
-          sudo -u candidate env -i HOME=/home/candidate CI=true \
-            PATH="$(dirname "$(command -v node)"):/usr/bin:/bin" \
-            MANAGER="$(node -p 'require("./package.json").packageManager')" \
-            REPO="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" MERGE="$MERGE" TITLE="$TITLE" \
-            EVENT="${{ github.event.action }}" bash -euo pipefail < scripts/github/test-change.sh
-          echo "::$stop::"
+          if [ "$ACTION" != closed ]; then
+            test "$INSPECTION" = success
+            test "$LOCAL" = true || test "$FORK" = success
+          fi
+          test -n "$MERGE"
+          git fetch --no-tags origin "$MERGE"
+          git checkout --detach "$MERGE"
+          pnpm install --frozen-lockfile
+          if [ "$ACTION" != closed ]; then
+            printf '%s' "$TITLE" | pnpm commitlint
+          fi
+          pnpm check
 
-  owner:
+  approval:
     needs: [inspect, build]
     if: >-
-      !cancelled() && needs.inspect.result == 'success' &&
-      needs.build.result == 'success' && needs.inspect.outputs.guarded == 'true'
+      ${{ !cancelled() && needs.inspect.result == 'success' &&
+      needs.build.result == 'success' && needs.inspect.outputs.guarded == 'true' }}
     runs-on: ubuntu-latest
     environment: guarded
+    env:
+      ENVIRONMENT: guarded
     permissions:
       actions: read
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
-          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh api "$RUN/approvals" \
-            --jq '.[] | select(.state == "approved" and .environments[].name == "guarded") | .user.login' |
-            grep -ixF "$OWNER"
+    steps: *review
 
-  finish:
-    needs: [start, inspect, build, owner]
-    if: always() && needs.start.result == 'success'
+  # Only ask after a good build. Always check the answer, even if nobody was asked.
+  owner:
+    name: main / owner
+    needs: [inspect, build, approval]
+    if: always() && github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
-    permissions:
-      checks: write
     steps:
       - env:
-          GH_TOKEN: ${{ github.token }}
-          CHECKS: ${{ needs.build.result == 'success' }}
-          AGREEMENT: ${{ needs.inspect.result == 'success' }}
+          INSPECTION: ${{ needs.inspect.result }}
+          BUILD: ${{ needs.build.result }}
           GUARDED: ${{ needs.inspect.outputs.guarded }}
-          APPROVAL: ${{ needs.owner.result }}
+          APPROVAL: ${{ needs.approval.result }}
         run: |
-          # Missing output, failure or cancellation must never count as clearance.
-          case "$AGREEMENT:$GUARDED:$APPROVAL" in
-            true:false:skipped|true:true:success) OWNER=true ;;
-            *) OWNER=false ;;
+          test "$INSPECTION" = success
+          test "$BUILD" = success
+          case "$GUARDED:$APPROVAL" in
+            false:skipped|true:success) exit 0 ;;
+            *) exit 1 ;;
           esac
-          finish() {
-            result=failure
-            if [ "$2" = true ]; then result=success; fi
-            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$1" \
-              -f status=completed -f conclusion="$result"
-          }
-          finish "${{ needs.start.outputs.checks }}" "$CHECKS"
-          finish "${{ needs.start.outputs.agreement }}" "$AGREEMENT"
-          finish "${{ needs.start.outputs.owner }}" "$OWNER"

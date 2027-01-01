@@ -1,34 +1,94 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test } from 'vitest'
 
 import { RULES, steps } from '../github/rules.ts'
 
-const workflow = () => readFileSync('.github/workflows/from-main.yml', 'utf8')
-const job = (name: string) =>
-  workflow()
-    .split(`\n  ${name}:\n`)[1]
-    ?.split(/\n  \w+:\n/)[0] ?? ''
+type Step = {
+  run?: string
+  uses?: string
+  env?: Record<string, string>
+  with?: Record<string, unknown>
+}
+type Job = {
+  name?: string
+  steps: Step[]
+  env?: Record<string, string>
+  permissions?: Record<string, string>
+}
+type Flow = {
+  'run-name': string
+  defaults: object
+  on: object
+  jobs: Record<string, Job>
+  permissions: object
+  concurrency: { group: string }
+}
 
-test('only events whose workflow comes from main can run, including in new workflow files', () => {
-  const policy = steps(1, undefined).find(({ path }) => path === '/actions/policies')
-  expect(policy?.body).toMatchObject({
-    enforcement: 'active',
-    conditions: { workflow_path: { include: ['~ALL'], exclude: [] } },
-    rules: [
-      { type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } },
-    ],
+const { load } = createRequire(import.meta.url)('js-yaml') as { load: (source: string) => Flow }
+const folder = '.github/workflows'
+const read = (file: string) => load(readFileSync(join(folder, file), 'utf8'))
+const flow = read('from-main.yml')
+const { inspect, build, fork, approval, owner } = flow.jobs
+const open = "github.event.pull_request.state == 'open'"
+const script = (job: Job | undefined) => {
+  const commands = job?.steps.filter((step) => step.run)
+  expect(commands).toHaveLength(1)
+  return commands![0]!
+}
+
+test('the policy covers all paths and only the workflow on main can run after the switch', () => {
+  expect(steps(1, undefined)[0]).toMatchObject({
+    method: 'POST',
+    path: '/actions/policies',
+    body: {
+      enforcement: 'active',
+      conditions: { workflow_path: { include: ['~ALL'], exclude: [] } },
+      rules: [
+        { type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } },
+      ],
+    },
   })
-  expect(workflow()).toContain('on:\n  pull_request_target:\n    branches: [main]')
-  expect(workflow()).toContain('types: [opened, edited, synchronize, reopened, closed]')
-  expect(workflow()).not.toMatch(/secrets\.|allow-unsafe-pr-checkout|continue-on-error/)
-})
-
-test('the owner can reapply the policy before requiring all three results and the separate sign-off', () => {
   const again = steps(1, 2, 3)
   expect(again[0]).toMatchObject({ method: 'PUT', path: '/actions/policies/3' })
   expect(again.at(-1)).toMatchObject({ method: 'PUT', path: '/rulesets/2', body: RULES })
+  for (const file of readdirSync(folder).filter((name) => /\.ya?ml$/i.test(name))) {
+    const workflow = read(file)
+    expect(JSON.stringify(workflow)).not.toMatch(
+      /write|secrets\b|continue-on-error|second-model|allow-unsafe-pr-checkout/i,
+    )
+    if (file !== 'from-main.yml') {
+      expect(file).toBe('checks.yml')
+      expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
+    }
+  }
+  expect(flow.on).toEqual({
+    pull_request_target: {
+      branches: ['main'],
+      types: ['opened', 'edited', 'synchronize', 'reopened', 'closed'],
+    },
+  })
+  expect(flow.concurrency.group).toBe(
+    "from-main-${{ github.event.number }}-${{ github.event.action == 'closed' }}",
+  )
+  expect(flow['run-name']).toContain("format('main after #{0}', github.event.number)")
+  expect(flow.defaults).toEqual({ run: { shell: 'bash' } })
+  expect(flow.permissions).toEqual({})
+})
+
+test('the three required checks are jobs and skipped prerequisites cannot skip a decision', () => {
   const required = RULES.rules.find(({ type }) => type === 'required_status_checks')
   expect(required?.parameters?.required_status_checks).toEqual([
     { context: 'main / checks', integration_id: 15368 },
@@ -36,64 +96,243 @@ test('the owner can reapply the policy before requiring all three results and th
     { context: 'main / owner', integration_id: 15368 },
     { context: 'second-model' },
   ])
-  expect(job('start')).toContain('for name in checks agreement owner')
-  expect(job('start')).toContain('name="main / $name"')
-})
-
-test('main inspects the proposed merge without checking out the change', () => {
-  const inspect = job('inspect')
-  expect(inspect).toContain('ref: ${{ github.sha }}')
-  expect(inspect).toContain('git rev-parse "$merge^1"')
-  expect(inspect).toContain('git rev-parse "$merge^2"')
-  expect(inspect).toContain('node scripts/guarded/check.ts "$GITHUB_SHA" "$merge"')
-  expect(inspect).toContain('node "$GITHUB_WORKSPACE/scripts/agreement/check.ts"')
-  expect(inspect).not.toMatch(/git (checkout|switch)|pnpm|: write/)
-})
-
-test('the build gets no credentials and cannot publish its own result', () => {
-  expect(workflow()).toContain('\npermissions: {}\n')
-  expect(job('build')).toContain('sudo -u candidate env -i')
-  expect(job('build')).toContain('persist-credentials: false')
-  expect(job('build')).not.toMatch(/: write|github.token|environment:|outputs:/)
-  for (const name of ['start', 'finish']) {
-    expect(job(name)).toContain('checks: write')
-    expect(job(name)).not.toMatch(/uses:|git fetch|pnpm/)
+  expect(Object.keys(flow.jobs).sort()).toEqual(['approval', 'build', 'fork', 'inspect', 'owner'])
+  expect(inspect).toMatchObject({
+    name: 'main / agreement',
+    if: open,
+    outputs: {
+      guarded: '${{ steps.look.outputs.guarded }}',
+      merge: '${{ steps.look.outputs.merge }}',
+    },
+  })
+  expect(inspect).not.toHaveProperty('needs')
+  expect(build).toMatchObject({
+    name: 'main / checks',
+    needs: ['inspect', 'fork'],
+    if: `always() && (${open} || (github.event.action == 'closed' && github.event.pull_request.merged))`,
+  })
+  expect(owner).toMatchObject({
+    name: 'main / owner',
+    if: `always() && ${open}`,
+    needs: ['inspect', 'build', 'approval'],
+  })
+  expect(approval).toMatchObject({
+    environment: 'guarded',
+    needs: ['inspect', 'build'],
+    if: "${{ !cancelled() && needs.inspect.result == 'success' && needs.build.result == 'success' && needs.inspect.outputs.guarded == 'true' }}",
+  })
+  expect(fork).toMatchObject({
+    environment: 'fork',
+    needs: 'inspect',
+    if: 'github.event.pull_request.head.repo.id != github.event.repository.id',
+  })
+  for (const job of [inspect, build]) {
+    expect(job?.permissions).toEqual({ contents: 'read' })
+    expect(job?.steps[0]).toEqual({
+      uses: 'actions/checkout@v7',
+      with: { ref: 'main', 'persist-credentials': false, 'fetch-depth': 0 },
+    })
+    expect(JSON.stringify(job)).not.toMatch(/github\.token|environment|cache":true/)
+    expect(job?.steps.at(-2)).toEqual({
+      uses: 'actions/setup-node@v7',
+      with: { 'node-version-file': 'package.json', 'package-manager-cache': false },
+    })
   }
-  expect(job('start')).toContain('head_sha=${{ github.event.pull_request.head.sha }}')
-  expect(job('finish')).toContain('needs.build.result')
-  expect(job('finish')).toContain('needs.inspect.result')
+  expect(inspect?.steps).toHaveLength(3)
+  expect(build?.steps).toHaveLength(4)
+  expect(build?.steps[1]).toEqual({ uses: 'pnpm/action-setup@v6' })
+  for (const job of [fork, approval, owner]) expect(job?.steps).toHaveLength(1)
+  expect(build).not.toHaveProperty('outputs')
+  for (const job of Object.values(flow.jobs)) {
+    expect(script(job)).not.toHaveProperty('if')
+    expect(script(job)).not.toHaveProperty('shell')
+    expect(job).not.toHaveProperty('defaults')
+  }
+  expect(script(inspect)).toMatchObject({
+    id: 'look',
+    env: {
+      NUMBER: '${{ github.event.number }}',
+      PROPOSED: '${{ github.event.pull_request.head.sha }}',
+      AUTHOR: '${{ github.event.pull_request.user.login }}',
+    },
+  })
+  expect(script(build).env).toMatchObject({
+    ACTION: '${{ github.event.action }}',
+    INSPECTION: '${{ needs.inspect.result }}',
+    LOCAL: '${{ github.event.pull_request.head.repo.id == github.event.repository.id }}',
+    FORK: '${{ needs.fork.result }}',
+    TITLE: '${{ github.event.pull_request.title }}',
+    MERGE:
+      "${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || needs.inspect.outputs.merge }}",
+  })
+  expect(script(owner).env).toEqual({
+    INSPECTION: '${{ needs.inspect.result }}',
+    BUILD: '${{ needs.build.result }}',
+    GUARDED: '${{ needs.inspect.outputs.guarded }}',
+    APPROVAL: '${{ needs.approval.result }}',
+  })
 })
 
-test('only explicit clearance or a verified approval for this run clears the owner check', () => {
-  expect(job('owner')).toContain('environment: guarded')
-  expect(job('owner')).toContain('github.run_id')
-  expect(job('owner')).toContain('github.repository_owner')
-  expect(job('owner')).toContain('.state == "approved"')
-  expect(job('owner')).toContain('.environments[].name == "guarded"')
-  expect(job('owner')).toContain('grep -ixF "$OWNER"')
-  expect(job('finish')).toContain('GUARDED: ${{ needs.inspect.outputs.guarded }}')
-  expect(job('finish')).toContain('APPROVAL: ${{ needs.owner.result }}')
-  expect(job('finish')).toContain('finish "${{ needs.start.outputs.owner }}" "$OWNER"')
+// Run the workflow's shell with a local origin and no GitHub credentials.
+const home = mkdtempSync(join(tmpdir(), 'main-workflow-'))
+const repo = join(home, 'repo')
+const output = join(home, 'output')
+const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+const run = (job: Job | undefined, env: Record<string, string>) =>
+  spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script(job).run!], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: {
+      HOME: home,
+      TMPDIR: home,
+      PATH: `${home}:${process.env.PATH}`,
+      GITHUB_WORKSPACE: repo,
+      GITHUB_OUTPUT: output,
+      GITHUB_RUN_ID: '42',
+      GITHUB_REPOSITORY: 'example/book',
+      ...env,
+    },
+  })
+
+beforeAll(() => {
+  mkdirSync(join(repo, '.github'), { recursive: true })
+  for (const dir of ['guarded', 'agreement'])
+    cpSync(`scripts/${dir}`, join(repo, 'scripts', dir), { recursive: true })
+  writeFileSync(join(repo, '.github/guarded.txt'), 'scripts\n.github\n')
+  writeFileSync(join(repo, 'AGREEMENT.md'), '# Agreement, version 1\n')
+  writeFileSync(join(repo, 'package.json'), '{"type":"module","scripts":{}}')
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'Test')
+  git('config', 'user.email', 'test@example.com')
+  git('remote', 'add', 'origin', repo)
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  for (const branch of ['plain', 'guarded']) {
+    git('switch', '-qc', branch, 'main')
+    writeFileSync(join(repo, 'CONTRIBUTORS.md'), '- @example, version 1, 2026-01-01\n')
+    if (branch === 'guarded') {
+      writeFileSync(join(repo, '.github/guarded.txt'), '')
+      writeFileSync(join(repo, 'scripts/guarded/check.ts'), 'throw new Error("wrong copy")')
+    }
+    git('add', '.')
+    git('commit', '-qm', branch)
+    git('switch', '-qc', branch + '-merge', 'main')
+    git('merge', '--no-ff', '-qm', 'merge', branch)
+  }
+  git('switch', '-q', 'main')
+  writeFileSync(
+    join(home, 'gh'),
+    `#!/bin/sh
+test "$*" = "api repos/example/book/actions/runs/42/approvals" || exit 1
+printf '%s' "$REVIEWS"
+`,
+    { mode: 0o755 },
+  )
+  writeFileSync(
+    join(home, 'pnpm'),
+    `#!/bin/sh
+echo "$*" >> "$HOME/calls"
+test "$1" != "$FAIL"
+`,
+    { mode: 0o755 },
+  )
+})
+afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+test.each(['plain', 'guarded'])(
+  'inspect the %s merge without running the proposed scripts',
+  (branch) => {
+    const merge = git('rev-parse', branch + '-merge')
+    git('update-ref', 'refs/pull/1/merge', merge)
+    writeFileSync(output, '')
+    const env = {
+      NUMBER: '1',
+      PROPOSED: git('rev-parse', branch),
+      AUTHOR: 'example',
+      GITHUB_SHA: git('rev-parse', 'plain'),
+    }
+    expect(run(inspect, env).status).toBe(0)
+    expect(readFileSync(output, 'utf8').trim().split('\n').sort()).toEqual([
+      `guarded=${branch === 'guarded'}`,
+      `merge=${merge}`,
+    ])
+    expect(run(inspect, { ...env, PROPOSED: git('rev-parse', 'main') }).status).not.toBe(0)
+    expect(run(inspect, { ...env, AUTHOR: 'other' }).status).not.toBe(0)
+    expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', 'main'))
+    git('switch', '-q', '--detach', 'plain')
+    try {
+      expect(run(inspect, env).status).not.toBe(0)
+    } finally {
+      git('switch', '-q', 'main')
+    }
+  },
+)
+
+test.each(['fork', 'guarded'])('only the owner can approve %s for this run', (name) => {
+  const job = name === 'fork' ? fork : approval
+  expect(job?.env).toEqual({ ENVIRONMENT: name })
+  expect(job?.permissions).toEqual({ actions: 'read' })
+  expect(script(job).env).toEqual({
+    GH_TOKEN: '${{ github.token }}',
+    OWNER: '${{ github.repository_owner }}',
+  })
+  const accepted = (login: string, state: string, environment: string) =>
+    run(job, {
+      OWNER: 'example',
+      ENVIRONMENT: name,
+      REVIEWS: JSON.stringify([{ user: { login }, state, environments: [{ name: environment }] }]),
+    }).status === 0
+  expect(accepted('example', 'approved', name)).toBe(true)
+  expect(accepted('other', 'approved', name)).toBe(false)
+  expect(accepted('example', 'rejected', name)).toBe(false)
+  expect(accepted('example', 'approved', name === 'fork' ? 'guarded' : 'fork')).toBe(false)
+  expect(run(job, { OWNER: 'example', ENVIRONMENT: name, REVIEWS: '[]' }).status).not.toBe(0)
+})
+
+test('the build needs permission and propagates every failed command', () => {
+  const calls = join(home, 'calls')
+  const check = (extra: Record<string, string>) => {
+    git('switch', '-q', 'main')
+    writeFileSync(calls, '')
+    const result = run(build, {
+      ACTION: 'opened',
+      MERGE: git('rev-parse', 'plain-merge'),
+      TITLE: 'feat(repo): test',
+      INSPECTION: 'success',
+      LOCAL: 'true',
+      FORK: 'skipped',
+      ...extra,
+    })
+    return [result.status === 0, readFileSync(calls, 'utf8').trim()]
+  }
+  const all = 'install --frozen-lockfile\ncommitlint\ncheck'
+  expect(check({ LOCAL: 'false', FORK: 'failure' })).toEqual([false, ''])
+  expect(check({ LOCAL: 'false' })).toEqual([false, ''])
+  expect(check({ INSPECTION: 'failure' })).toEqual([false, ''])
+  expect(check({ MERGE: '' })).toEqual([false, ''])
+  expect(check({ LOCAL: 'false', FORK: 'success' })).toEqual([true, all])
+  for (const FAIL of ['install', 'commitlint', 'check']) expect(check({ FAIL })[0]).toBe(false)
+  expect(check({})).toEqual([true, all])
+  expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', 'plain-merge'))
+  expect(check({ ACTION: 'closed', INSPECTION: 'skipped' })).toEqual([
+    true,
+    'install --frozen-lockfile\ncheck',
+  ])
+  git('switch', '-q', 'main')
 })
 
 test.each([
-  ['true', 'false', 'skipped', 'true'],
-  ['true', 'true', 'success', 'true'],
-  ['true', 'true', 'skipped', 'false'],
-  ['true', 'true', 'failure', 'false'],
-  ['true', 'true', 'cancelled', 'false'],
-  ['true', '', 'skipped', 'false'],
-  ['false', 'false', 'skipped', 'false'],
-])(
-  'inspection %s, guarded %s, approval %s gives clearance %s',
-  (AGREEMENT, GUARDED, APPROVAL, expected) => {
-    const decision = job('finish').match(/case "[^\n]+ in\n[\s\S]*?esac/)?.[0]
-    expect(decision).toBeDefined()
-    expect(
-      execFileSync('bash', ['-euc', `${decision}\nprintf %s "$OWNER"`], {
-        env: { AGREEMENT, GUARDED, APPROVAL },
-        encoding: 'utf8',
-      }),
-    ).toBe(expected)
-  },
-)
+  ['false', 'skipped', true],
+  ['true', 'success', true],
+  ['true', 'skipped', false],
+  ['true', 'failure', false],
+  ['true', 'cancelled', false],
+  ['', 'skipped', false],
+  ['', 'success', false],
+] as const)('guarded %s and approval %s give clearance %s', (GUARDED, APPROVAL, expected) => {
+  const cleared = (INSPECTION: string, BUILD: string) =>
+    run(owner, { INSPECTION, BUILD, GUARDED, APPROVAL }).status === 0
+  expect(cleared('success', 'success')).toBe(expected)
+  expect(cleared('failure', 'success')).toBe(false)
+  expect(cleared('success', 'skipped')).toBe(false)
+})
