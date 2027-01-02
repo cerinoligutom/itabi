@@ -25,6 +25,8 @@ node scripts/github/apply.ts --go    # does it
 node scripts/github/compare.ts       # names what differs between the rules on GitHub and the script, changes nothing
 ```
 
+Both scripts say which repository they are for, and refuse before they ask GitHub anything if the folder, `GH_REPO` or `GH_HOST` names another one.
+
 The last one looks at the rules for `main` and at “Workflows come from main”, not at the other settings. GitHub sometimes adds a setting of its own. Give it a value in `scripts/github/rules.ts`, in a pull request, and run the script again once that is merged.
 
 Check that “Workflows come from main” is active under Settings → Actions → Policies and that Settings → Rules requires `main / checks`, `main / agreement`, `main / owner` and `second-model`.

@@ -1,0 +1,7 @@
+# The settings of git in the tests, in place of a person's own. by-folder.ts puts them there
+[init]
+	defaultBranch = main
+[core]
+	# Without these two, git still reads the lists in ~/.config/git
+	excludesFile = /dev/null
+	attributesFile = /dev/null

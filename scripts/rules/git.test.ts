@@ -29,14 +29,21 @@ const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'itabi-git-')))
 const copy = join(home, 'copy')
 const asked = join(home, 'asked')
 const clean: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(GIT_|XDG_CONFIG_HOME$)/.test(name)),
+  ),
+  // Nobody's own settings of git, also where by-folder.ts is missing or wrong
+  HOME: join(home, 'nobody'),
   NO_COLOR: '1',
   PATH: `${join(home, 'bin')}:${process.env.PATH}`,
   TMPDIR: join(home, 'tmp'),
 }
 const who = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', [...who, '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: clean })
+  execFileSync('git', [...who, '-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd,
+    env: { ...clean, GIT_CONFIG_NOSYSTEM: '1' },
+  })
 
 // A test that forgets the import, which the configurations have to make up for
 const FORGETFUL = `import { execFileSync } from 'node:child_process'
@@ -54,7 +61,7 @@ test('a forgetful one', () => {
 `
 
 beforeAll(() => {
-  for (const folder of ['bin', 'tmp', 'copy']) mkdirSync(join(home, folder))
+  for (const folder of ['bin', 'tmp', 'copy', 'nobody']) mkdirSync(join(home, folder))
   // A Docker that only notes what it is asked, so that no container is made
   writeFileSync(join(home, 'bin/docker'), `#!/bin/sh\necho "$*" >> '${asked}'\nexit 1\n`, {
     mode: 0o755,
@@ -72,6 +79,16 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
+/** Every file: commits, branches, worktrees, indexes, settings and what is checked out */
+const stateOf = (folder: string) =>
+  Object.fromEntries(
+    readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map((path) => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]),
+  )
+
 /** A repository with a linked worktree in which something is staged, and the variables that lead there */
 const madeUp = (name: string) => {
   const folder = join(home, name)
@@ -85,16 +102,7 @@ const madeUp = (name: string) => {
   git(side, 'add', 'staged')
   const dir = join(main, '.git/worktrees/side')
   const variables = { GIT_DIR: dir, GIT_WORK_TREE: side, GIT_INDEX_FILE: join(dir, 'index') }
-  // Every file: commits, branches, worktrees, indexes, settings and what is checked out
-  const state = () =>
-    Object.fromEntries(
-      readdirSync(folder, { recursive: true, withFileTypes: true })
-        .filter((entry) => !entry.isDirectory())
-        .map((entry) => join(entry.parentPath, entry.name))
-        .sort()
-        .map((path) => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]),
-    )
-  return { side, variables, state }
+  return { main, side, variables, state: () => stateOf(folder) }
 }
 
 /** The names of the tests that passed and failed */
@@ -179,6 +187,121 @@ test.each([
   },
   180_000,
 )
+
+// Each run goes through all files that use git, once with the configurations and once without
+test.each([
+  {
+    run: 'pnpm test',
+    args: ['scripts/guarded/check.test.ts', 'scripts/guarded/forgetful.test.ts'],
+    names: ['a forgetful one', ...GUARDED],
+  },
+  {
+    run: 'pnpm rules',
+    args: ['--config', 'scripts/rules/vitest.config.ts', ...RULES, 'rules/forgetful.test.ts'],
+    names: ['a forgetful one', ...IN_RULES],
+  },
+  {
+    run: 'another configuration',
+    args: [...NO_CONFIG, 'check.test.ts', 'database.test.ts', ...RULES],
+    names: [...GUARDED, ...REMOVE, ...IN_RULES],
+  },
+])(
+  '$run: a person’s own settings of git change nothing',
+  async ({ run, args, names }) => {
+    const person = join(home, `person, ${run}`)
+    const ran = join(person, 'ran')
+    const hooks = join(person, 'template/hooks')
+    mkdirSync(hooks, { recursive: true })
+    mkdirSync(join(person, '.config/git'), { recursive: true })
+    const note = `#!/bin/sh\necho "$0" >> '${ran}'\nexit 1\n`
+    for (const file of ['hooks/pre-commit', 'hooks/commit-msg', 'hooks/post-checkout', 'sign'])
+      writeFileSync(join(person, 'template', file), note, { mode: 0o755 })
+    writeFileSync(
+      join(person, '.gitconfig'),
+      `[init]
+  defaultBranch = trunk
+  templateDir = "${join(person, 'template')}"
+[commit]
+  gpgSign = true
+[tag]
+  gpgSign = true
+[gpg]
+  program = "${join(person, 'template/sign')}"
+`,
+    )
+    // Git reads this one without being told, and then it adds no file
+    writeFileSync(join(person, '.config/git/ignore'), '*\n')
+
+    // They do count where nothing keeps them out
+    const own = { cwd: person, encoding: 'utf8', env: { ...clean, HOME: person } } as const
+    const plain = (...rest: string[]) => spawnSync('git', rest, own)
+    plain('init', '-q', 'sample')
+    expect(plain('-C', 'sample', 'branch', '--show-current').stdout).toBe('trunk\n')
+    expect(plain('-C', 'sample', 'check-ignore', 'any').stdout).toBe('any\n')
+    const commit = ['commit', '-q', '--allow-empty', '-m', 'a']
+    expect(plain('-C', 'sample', ...who, ...commit).status).not.toBe(0)
+    expect(plain('-C', 'sample', ...who, ...commit, '--no-verify').status).not.toBe(0)
+    const noted = readFileSync(ran, 'utf8')
+    expect(noted).toContain('hooks/pre-commit')
+    expect(noted).toContain('template/sign')
+
+    expect.soft(await vitest([...args, '-t', names.join('|')], { HOME: person })).toEqual({
+      passed: [...names].sort(),
+      failed: [],
+    })
+    expect(readFileSync(ran, 'utf8')).toBe(noted)
+  },
+  180_000,
+)
+
+/** Runs the command that “pnpm install” runs by itself, in a made-up folder */
+const prepare = (folder: string, variables: object) => {
+  for (const path of ['lefthook.yml', 'package.json', 'scripts/git'])
+    cpSync(path, join(folder, path), { recursive: true })
+  const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as {
+    scripts: { prepare: string }
+  }
+  const PATH = `${resolve('node_modules/.bin')}:${clean.PATH}`
+  const options = { cwd: folder, encoding: 'utf8', env: { ...clean, PATH, ...variables } } as const
+  return () => spawnSync('sh', ['-c', scripts.prepare], options)
+}
+
+test.each(['three variables', 'GIT_DIR alone', 'a folder for hooks', 'no variable'])(
+  'pnpm install sets up the hooks of the main checkout, and of no other repository: %s',
+  (kind) => {
+    const other = madeUp(`other, ${kind}`)
+    const { main } = madeUp(`hooks, ${kind}`)
+    const hooks = join(other.main, '.git/hooks')
+    const variables = {
+      'three variables': other.variables,
+      'GIT_DIR alone': { GIT_DIR: join(other.main, '.git') },
+      'a folder for hooks': {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.hooksPath',
+        GIT_CONFIG_VALUE_0: hooks,
+      },
+      'no variable': {},
+    }[kind]!
+    const run = prepare(main, variables)
+    const before = other.state()
+    const { status, stderr } = run()
+    expect.soft(other.state()).toEqual(before)
+    expect({ status, stderr }).toEqual({ status: 0, stderr: '' })
+    for (const hook of ['pre-commit', 'commit-msg'])
+      expect(readFileSync(join(main, '.git/hooks', hook), 'utf8')).toContain('lefthook')
+  },
+)
+
+test('pnpm install does nothing in a linked worktree', () => {
+  const other = madeUp('other, linked')
+  const { side, state } = madeUp('linked')
+  for (const variables of [{}, other.variables]) {
+    const run = prepare(side, variables)
+    const before = [state(), other.state()]
+    expect(run()).toMatchObject({ status: 0, stdout: '', stderr: '' })
+    expect([state(), other.state()]).toEqual(before)
+  }
+})
 
 /** Whether the code names the module that starts programs: in an import, or as a text of its own, because import(),
  * require and process.getBuiltinModule take it from anywhere. Comments, longer texts and types do not count */
@@ -293,21 +416,29 @@ test('the check of types looks at the files of its own folder', () => {
   expect(status).toBe(1)
 })
 
-test('every variable of git goes, and no other', () => {
+test('every variable of git goes, and no other, and in a test nobody’s own settings count', () => {
   // The first is one that git itself does not count among those of a repository
   const gone = ['GIT_TEMPLATE_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_AUTHOR_DATE', 'GIT_COMMON_DIR']
   const env = { PATH: clean.PATH, GITHUB_OUTPUT: 'stays', GIT: 'stays' }
-  const says = execFileSync(
-    'node',
-    [
-      '--import',
-      resolve('scripts/git/by-folder.ts'),
-      '-p',
-      'JSON.stringify(Object.keys(process.env))',
-    ],
-    { encoding: 'utf8', env: { ...env, ...Object.fromEntries(gone.map((name) => [name, home])) } },
-  )
-  const left = (JSON.parse(says) as string[]).filter((name) => name.startsWith('GIT'))
-  // Each system lists them in an order of its own
-  expect(left.sort()).toEqual(['GIT', 'GITHUB_OUTPUT'])
+  const left = (more: object) => {
+    const says = execFileSync(
+      'node',
+      ['--import', resolve('scripts/git/by-folder.ts'), '-p', 'JSON.stringify(process.env)'],
+      {
+        encoding: 'utf8',
+        env: { ...env, ...Object.fromEntries(gone.map((name) => [name, home])), ...more },
+      },
+    )
+    const all = Object.entries(JSON.parse(says) as Record<string, string>)
+    return Object.fromEntries(all.filter(([name]) => name.startsWith('GIT')))
+  }
+  expect(left({})).toEqual({ GIT: 'stays', GITHUB_OUTPUT: 'stays' })
+  const settings = resolve('scripts/git/tests.gitconfig')
+  expect(left({ VITEST: 'true' })).toEqual({
+    GIT: 'stays',
+    GITHUB_OUTPUT: 'stays',
+    GIT_CONFIG_GLOBAL: settings,
+    GIT_CONFIG_NOSYSTEM: '1',
+  })
+  expect(existsSync(settings)).toBe(true)
 })

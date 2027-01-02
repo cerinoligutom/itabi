@@ -2,29 +2,19 @@
 //                                      node scripts/github/apply.ts --go   does them. It can be run again at any time
 import { execFileSync } from 'node:child_process'
 
-// gh asks git which repository this is
 import '../git/by-folder.ts'
+import { API, repository } from './repository.ts'
 import { POLICY, RULES, steps } from './rules.ts'
 
 const gh = (args: string[], body?: unknown) =>
-  execFileSync(
-    'gh',
-    [
-      'api',
-      '-H',
-      'X-GitHub-Api-Version: 2026-03-10',
-      ...args,
-      ...(body === undefined ? [] : ['--input', '-']),
-    ],
-    {
-      encoding: 'utf8',
-      input: body === undefined ? undefined : JSON.stringify(body),
-      stdio: [body === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    },
-  )
+  execFileSync('gh', [...API, ...args, ...(body === undefined ? [] : ['--input', '-'])], {
+    encoding: 'utf8',
+    input: body === undefined ? undefined : JSON.stringify(body),
+    stdio: [body === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  })
 
+const repo = repository()
 const go = process.argv.includes('--go')
-const repo = 'repos/{owner}/{repo}'
 const [owner, login] = gh(['user', '--jq', '.id, .login']).trim().split('\n')
 if (gh([repo, '--jq', '.permissions.admin']).trim() !== 'true') {
   console.error(

@@ -13,7 +13,7 @@
     "copies": "jscpd apps packages scripts --baseline-from-ref origin/main --fail-on-new-clones",
     "test": "vitest run",
     "rules": "vitest run --config scripts/rules/vitest.config.ts",
-    "prepare": "[ ! -d .git ] || lefthook install"
+    "prepare": "[ ! -d .git ] || node scripts/git/hooks.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",
