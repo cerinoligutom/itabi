@@ -39,101 +39,190 @@ const fails = (saved: Promise<unknown>) =>
     () => true,
   )
 
-const entry = (name: string, text = `{"made":"${name}"}`): Arrival => ({
+const entry = (name: string, text = `{"made":"${name}"}`, device = 'phone'): Arrival => ({
   id: madeUpId(name) as EntryId,
   text,
-  device: madeUpId('phone') as DeviceId,
+  device: madeUpId(device) as DeviceId,
 })
 const put = (table: string, key: string, row: Row) => ({ table, key, row })
-const stored = (saves: number, entries: readonly Arrival[], rows: Saving['put']): string => {
+const saving = (after: number, more: Partial<Saving>): Saving => ({
+  ...{ after, entries: [], put: [], drop: [] },
+  ...more,
+})
+
+/** What a store has to hold after these, one after the other, as textOf() has it */
+const sumOf = (...savings: readonly Saving[]): string => {
   const tables = new Map<string, Map<string, Row>>()
-  for (const { table, key, row } of rows) {
-    tables.set(table, (tables.get(table) ?? new Map<string, Row>()).set(key, row))
+  for (const one of savings) {
+    for (const { table, key, row } of one.put) {
+      tables.set(table, (tables.get(table) ?? new Map<string, Row>()).set(key, row))
+    }
+    for (const { table, key } of one.drop) tables.get(table)?.delete(key)
   }
-  return textOf({ saves, entries, tables })
+  const entries = savings.flatMap((one) => one.entries)
+  return textOf({ saves: savings.length, entries, tables })
 }
 
-const [A, B, C, D] = [entry('A'), entry('B'), entry('C'), entry('D')]
-const [one, two] = [put('moves', 'one', { minor: 1 }), put('moves', 'two', { minor: 2 })]
-// The same key in two tables is two rows
-const cakes = put('made/groups', 'one', { name: 'Cakes' })
-const first: Saving = { after: 0, entries: [A, B], put: [one, two, cakes], drop: [] }
-const changed = [put('moves', 'one', { name: 'other' }), put('moves', 'new', { minor: 4 })]
-const second: Saving = { after: 1, entries: [C, D], put: changed, drop: [two] }
-const FIRST = stored(1, [A, B], [one, two, cakes])
-const SECOND = stored(2, [A, B, C, D], [...changed, cakes])
+const cash = { currency: madeUpId('peso'), minor: 325_000 }
+// More than 32 bits can hold, as 30,000,000.00 is, and the most that an entry can name
+const large = { ...cash, minor: 3_000_000_000 }
+const most = { ...cash, minor: -999_999_999_999_999 }
 
-const withFirst = async (make: Make) => {
+// Two devices, and the same keys in two tables. Of a row that is dropped, the one in the other table stays
+const first = saving(0, {
+  entries: [entry('A'), entry('B', undefined, 'tablet'), entry('C')],
+  put: [
+    put('moves', 'one', { amount: cash, isIn: true }),
+    put('moves', 'two', { amount: large }),
+    put('made/groups', 'one', { name: 'Cakes' }),
+    put('made/groups', 'two', { name: 'Tea' }),
+  ],
+})
+const second = saving(1, {
+  entries: [entry('D', undefined, 'tablet'), entry('E')],
+  put: [put('moves', 'one', { amount: large }), put('moves', 'new', { sides: [cash, most] })],
+  drop: [{ table: 'moves', key: 'two' }],
+})
+const onlyEntries = saving(1, { entries: [entry('D', '{"a":', 'tablet'), entry('E')] })
+const onlyRows = saving(1, { put: second.put, drop: second.drop })
+const onlyDrop = saving(1, { drop: second.drop })
+
+const begin = async (make: Make) => {
   const bench = await make()
   const store = await bench.open()
   same(await store.save(first), true)
   return { bench, store }
 }
+const reopened = async (bench: Bench) => textOf(await (await bench.open()).read())
 
 /**
  * For tests. What every store has to do, each as a function that throws if it does not. They need no test runner,
- * so they can also run on a phone.
+ * so they can also run on a phone. store-cases.test.ts has faulty stores, and each of them fails in one of these.
  */
 export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>> = {
   'is empty at first': async (make) => {
-    const store = await (await make()).open()
-    same(textOf(await store.read()), '0 saves')
+    same(await reopened(await make()), sumOf())
   },
 
-  'gives back all that was saved letter for letter, also once it is opened again': async (make) => {
-    const odd = ['', ' {"a" : 1.50}\n', '\\ " \' ñ 🍰', 'a\0b', '\uFEFFa', '\u00E9', 'e\u0301']
+  'gives back all that was saved letter for letter': async (make) => {
+    const odd = [
+      '',
+      ' {"a" : 1.50}\n',
+      '\\ " \' ñ 🍰',
+      'a\0b',
+      '\uFEFFa',
+      '\u00E9',
+      'e\u0301',
+      '01',
+    ]
     const list = [0.1, -9_007_199_254_740_991, 1e300, 5e-324, true, null, [], {}, [[...odd]]]
     const row: Row = { list, ...JSON.parse('{"__proto__":{"b":1,"a":2},"10":"1"}') }
-    const entries = odd.map((text, at) => entry(`odd ${at}`, text))
-    // Some of these keys look alike, or would be equal as numbers or without their case
-    const rows = [...odd, 'A', 'a', '1', '01', '1.0'].map((key) => put('made/🍰', key, row))
+    const all = saving(0, {
+      entries: odd.map((text, at) => entry(`odd ${at}`, text)),
+      // Some of these keys look alike, or would be equal as numbers or without their case
+      put: [...odd, 'A', 'a', '1', '1.0'].map((key) => put('made/🍰', key, row)),
+    })
     const bench = await make()
     const store = await bench.open()
-    same(await store.save({ after: 0, entries, put: rows, drop: [] }), true)
-    same(textOf(await store.read()), stored(1, entries, rows))
-    same(textOf(await (await bench.open()).read()), stored(1, entries, rows))
+    same(await store.save(all), true)
+    same(textOf(await store.read()), sumOf(all))
+    same(await reopened(bench), sumOf(all))
   },
 
-  'puts a row in the place of the one with its key, drops one, and leaves the others': async (
+  'keeps thousands that come in one save': async (make) => {
+    const names = Array.from({ length: 5000 }, (_, at) => `${at}`)
+    const entries = names.map((name, at) => entry(name, undefined, at % 2 ? 'phone' : 'tablet'))
+    const all = saving(0, { entries, put: names.map((name) => put('moves', name, { name })) })
+    const less = saving(1, { drop: names.slice(1).map((key) => ({ table: 'moves', key })) })
+    const bench = await make()
+    for (const some of [[all], [all, less]]) {
+      same(await (await bench.open()).save(some.at(-1)!), true)
+      same(await reopened(bench), sumOf(...some))
+    }
+  },
+
+  'changes what a save says and nothing else, also if that is only entries or only rows': async (
     make,
   ) => {
-    const { store } = await withFirst(make)
-    same(textOf(await store.read()), FIRST)
-    same(await store.save(second), true)
-    same(textOf(await store.read()), SECOND)
+    for (const next of [second, onlyEntries, onlyRows, onlyDrop]) {
+      const { bench, store } = await begin(make)
+      same(await store.save(next), true)
+      same(textOf(await store.read()), sumOf(first, next))
+      same(await reopened(bench), sumOf(first, next))
+      // And a row that was dropped can come back
+      const back = saving(2, { put: first.put })
+      same(await (await bench.open()).save(back), true)
+      same(await reopened(bench), sumOf(first, next, back))
+    }
   },
 
-  'says false and changes nothing if there was another save in the meantime': async (make) => {
-    const { store } = await withFirst(make)
-    for (const after of [0, 2]) same(await store.save({ ...second, after }), false)
-    same(textOf(await store.read()), FIRST)
-    // Two at the same time
-    const both = await Promise.all([store.save(second), store.save({ ...second, entries: [] })])
-    same(both.filter(Boolean).length, 1)
+  'says false and changes nothing if the save is not worked out from the last one': async (
+    make,
+  ) => {
+    const { bench, store } = await begin(make)
+    const other = saving(0, { entries: [entry('F')], put: second.put, drop: second.drop })
+    // The first of these is tried again, and its IDs are there already. That is no error
+    for (const old of [first, other, { ...other, after: 2 }]) same(await store.save(old), false)
+    same(await reopened(bench), sumOf(first))
+    const again = await bench.open()
+    same(await again.save(second), true)
+    for (const old of [second, first, onlyRows]) same(await again.save(old), false)
+    same(await reopened(bench), sumOf(first, second))
+  },
+
+  'keeps all of one and nothing of the other, if two different saves come at once': async (
+    make,
+  ) => {
+    const other = saving(1, {
+      entries: [entry('F'), entry('G', undefined, 'tablet')],
+      put: [put('moves', 'one', { amount: most }), put('moves', 'other', { amount: cash })],
+      drop: [{ table: 'made/groups', key: 'one' }],
+    })
+    for (const pair of [
+      [second, other],
+      [other, second],
+      [onlyEntries, onlyRows],
+    ]) {
+      const { bench, store } = await begin(make)
+      // What is read meanwhile is as one save left it, and not in between
+      const early = store.read()
+      const saves = pair.map((one) => store.save(one))
+      const late = store.read()
+      const said = await Promise.all(saves)
+      same(said.filter(Boolean).length, 1)
+      const all = sumOf(first, pair[said.indexOf(true)]!)
+      for (const found of [textOf(await early), textOf(await late)]) {
+        if (found !== sumOf(first)) same(found, all)
+      }
+      same(textOf(await store.read()), all)
+      same(await reopened(bench), all)
+    }
   },
 
   'refuses an entry whose ID is there already, and saves nothing else with it': async (make) => {
-    for (const again of [A, { ...A, text: 'another' }]) {
-      const { bench, store } = await withFirst(make)
-      same(await fails(store.save({ ...second, entries: [C, again] })), true)
-      same(textOf(await (await bench.open()).read()), FIRST)
+    for (const again of [entry('A'), entry('A', 'another')]) {
+      const { bench, store } = await begin(make)
+      same(await fails(store.save({ ...second, entries: [entry('D'), again] })), true)
+      same(await reopened(bench), sumOf(first))
     }
   },
 
   'saves all of it or nothing, wherever the app closes': async (make) => {
-    for (let writes = 0, isClosed = true; isClosed; writes++) {
-      const { bench, store } = await withFirst(make)
-      bench.closeAfter(writes)
-      isClosed = await fails(store.save(second))
-      // Before the first write, and so at least once, there is nothing of it
-      if (writes === 0) same(isClosed, true)
-      const again = await bench.open()
-      const found = textOf(await again.read())
-      if (writes === 0 || found !== SECOND) same(found, FIRST)
-      if (!isClosed) same(found, SECOND)
-      // It goes on from there
-      if (found === FIRST) same(await again.save(second), true)
-      same(textOf(await again.read()), SECOND)
+    for (const next of [second, onlyEntries, onlyRows]) {
+      const [before, after] = [sumOf(first), sumOf(first, next)]
+      for (let writes = 0, isClosed = true; isClosed; writes++) {
+        const { bench, store } = await begin(make)
+        bench.closeAfter(writes)
+        isClosed = await fails(store.save(next))
+        // Before the first write, and so at least once, there is nothing of it
+        if (writes === 0) same(isClosed, true)
+        const found = await reopened(bench)
+        if (writes === 0 || found !== after) same(found, before)
+        if (!isClosed) same(found, after)
+        // It goes on from there
+        if (found === before) same(await (await bench.open()).save(next), true)
+        same(await reopened(bench), after)
+      }
     }
   },
 }

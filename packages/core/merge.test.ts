@@ -486,8 +486,8 @@ describe('many doubles', () => {
    * The slow way, as rules 3 and 4 of decision 0001 say it: for each double, in the order, every way is looked at
    * again. Without the doubles, merge() says what was taken out before the first of them.
    */
-  const slowly = (readings: ReturnType<typeof read>) => {
-    const { checked } = merge(readings, BOOK, features)
+  const slowly = (readings: ReturnType<typeof read>, waiting: ReadonlySet<EntryId>) => {
+    const { checked } = merge(readings, BOOK, features, waiting)
     const doubles = new Map<EntryId, { of: EntryId; saw: EntryId[]; stays: EntryId }>()
     const putbacks: [EntryId, EntryId][] = []
     for (const [name, one] of checked) {
@@ -497,7 +497,7 @@ describe('many doubles', () => {
       if (what === 'remove' && body.stays) doubles.set(name, { ...body, stays: body.stays })
     }
     const others = new Map([...readings].filter(([name]) => !doubles.has(name)))
-    const before = merge(others, BOOK, features).removed
+    const before = merge(others, BOOK, features, waiting).removed
     const out = new Set(before.out)
     const by = new Map([...before.by].map(([name, removals]) => [name, [...removals]]))
     /** All that stay for one, by any way */
@@ -510,64 +510,96 @@ describe('many doubles', () => {
       return ways.flatMap((way) => leftFor(way, [...passed, name]))
     }
     let elsewhere = 0
+    let odd = 0
     for (const [name, { of, saw, stays }] of doubles) {
       const left = leftFor(stays)
       if (out.has(name) || left.every((one) => one === of)) continue
       // The first way leads to what goes itself, and another one does not
       if (left[0] === of) elsewhere++
+      if (checked.get(of)?.state !== 'counts') odd++
       for (const one of saw) by.set(one, [...(by.get(one) ?? []), name])
       for (const one of saw.toSorted((a, b) => Number(a === of) - Number(b === of))) {
-        if (!putbacks.some(([putback, back]) => back === one && !out.has(putback))) out.add(one)
+        const isBack = putbacks.some(([putback, back]) => back === one && !out.has(putback))
+        // No removal takes out what has a higher form
+        if (!isBack && checked.get(one)?.state !== 'newer') out.add(one)
       }
     }
-    return { out, by, elsewhere }
+    return { out, by, elsewhere, odd }
   }
 
-  test('are taken out for one that stays as the slow way finds it', async () => {
+  /** What a removal can name besides an expense that counts. One of them is held, and one never arrives */
+  const typed = { account: id('cash'), amount: money(5), day: '2027-01-11' }
+  const ODD: Texts = [
+    ['wrong', spend(10, { amount: money(-1) })],
+    ['text', '{"a":'],
+    ['newer', '{"form":2}'],
+    ['missing', write('expense', typed, 10, { must: ['later'] })],
+    ['plan', write('made/plan', {}, 10)],
+    ['held', spend(10)],
+  ]
+  const held = new Set([id('held')])
+
+  test('are taken out for one that stays as the slow way finds it, whatever they name', async () => {
     const names = ['A', 'B', 'C', 'D', 'E', 'F']
+    const all = [
+      ...names,
+      ...names,
+      ...names,
+      ...names,
+      'never',
+      'cash',
+      ...ODD.map(([name]) => name),
+    ]
     // Without a bias, because small numbers would all pick the same few
     const step = fc.record({
       what: fc.constantFrom(...Array<'double'>(7).fill('double'), 'putback', 'remove', 'undo'),
-      of: fc.noBias(fc.nat(5)),
-      other: fc.noBias(fc.nat(5)),
+      of: fc.noBias(fc.constantFrom(...all)),
+      stays: fc.noBias(fc.constantFrom(...all)),
       any: fc.noBias(fc.nat(999)),
     })
-    const seen = { out: 0, back: 0, elsewhere: 0 }
+    const seen = { out: 0, back: 0, elsewhere: 0, odd: 0 }
     await fc.assert(
-      fc.property(fc.array(step, { minLength: 8, maxLength: 24 }), (steps) => {
+      fc.property(fc.array(step, { minLength: 15, maxLength: 40 }), (steps) => {
         const texts: [string, string][] = names.map((name) => [name, spend(10)])
         const putbacks: [name: string, of: string][] = []
-        steps.forEach(({ what, of: at, other, any }, n) => {
-          const [name, of, stays] = [`${n}`, names[at]!, names[other]!]
+        steps.forEach(({ what, of, stays, any }, n) => {
           const own = putbacks.filter(([, back], one) => back === of && (any >> one) % 4)
           const made = {
-            double: () =>
-              double(
-                of,
-                stays,
-                20 + n,
-                own.map(([putback]) => putback),
-              ),
+            double: () => remove([of, ...own.map(([one]) => one)], 20 + n, { stays: id(stays) }),
             putback: () => putback(of, 20 + n),
             remove: () => remove(of === stays ? [of] : [of, stays], 20 + n),
             // Takes out any entry so far, a double or a putback included
             undo: () => remove([texts[any % texts.length]![0]], 20 + n),
           }[what]()
-          if (what === 'putback') putbacks.push([name, of])
-          texts.push([name, made])
+          if (what === 'putback') putbacks.push([`${n}`, of])
+          texts.push([`${n}`, made])
         })
-        const readings = read([...BASE, ...texts])
-        const { removed } = merge(readings, BOOK, features)
-        const { out, by, elsewhere } = slowly(readings)
+        const readings = read([...BASE, ...ODD, ...texts])
+        const { removed } = merge(readings, BOOK, features, held)
+        const { out, by, elsewhere, odd } = slowly(readings, held)
         expect(removed).toEqual({ out, by })
         seen.out += out.size
         seen.back += by.size - out.size
         seen.elsewhere += elsewhere
+        seen.odd += odd
       }),
       { numRuns: 1000 },
     )
-    expect(Math.min(seen.out, seen.back, seen.elsewhere)).toBeGreaterThan(25)
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(15)
   })
+
+  test.each(['never', 'wrong', 'text', 'newer', 'missing', 'held'])(
+    'never go by way of what is no expense that counts: %s',
+    (name) => {
+      const [B, C] = [['B', spend(11)] as const, ['C', spend(12)] as const]
+      const x = ['x', double(name, 'B', 20)] as const
+      const readings = read([...BASE, ...ODD, B, C, x, ['y', double('C', name, 21)]])
+      const { entries, removed } = merge(readings, BOOK, features, held)
+      // The first removal is in effect, and the second one has nothing that stays for C
+      expect(removed.by).toEqual(new Map([[id(name), [id('x')]]]))
+      expect(['B', 'C'].map((one) => entries.get(id(one))!.isThere)).toEqual([true, true])
+    },
+  )
 
   test('can still go for each other, once the one that stayed goes itself', () => {
     const logs = ['A', 'B', 'C'].map((name) => [name, spend(10)] as const)

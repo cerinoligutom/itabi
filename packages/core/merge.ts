@@ -74,8 +74,10 @@ export const removedIn = (book: Book): Removed => {
   }
   const isLeft = (id: EntryId, { saw }: Body<'remove'>): boolean =>
     isLog(id) && !out.has(id) && !saw.includes(id)
-  // One that stayed for each double when it was taken out. From here on, nothing that is out comes back, so if that
-  // one is taken out as well, what stayed for it stays for both
+  // One that stayed for each double when it was taken out. Each of these has to be a way that the full search goes too:
+  // from a log that counts, by removals in effect and over such logs that are all out, to one that was there. From here
+  // on, nothing that is out comes back and no removal loses its effect, so a way stays open. What the quick way finds,
+  // the full search then finds as well
   const stayed = new Map<EntryId, EntryId>()
   const lastFor = (id: EntryId): EntryId => {
     const passed: EntryId[] = []
@@ -108,7 +110,8 @@ export const removedIn = (book: Book): Removed => {
   for (const [id, body] of removals) {
     const left = body.stays && !out.has(id) && findLeft(body)
     if (!left) continue
-    stayed.set(body.of, left)
+    // A removal can also name what has not arrived, cannot be right or is held. The full search ends there
+    if (isLog(body.of)) stayed.set(body.of, left)
     takeOut(id, body.saw)
     // Besides the double, it lists only what had put the double back. That comes first, because the double goes by it
     for (const one of body.saw) if (one !== body.of) settle(one)

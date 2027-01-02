@@ -3,16 +3,19 @@ import { isDeepStrictEqual } from 'node:util'
 import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 
+import { addUp, type Part } from './balances.ts'
+import { day } from './day.ts'
 import { readEntry } from './entry.ts'
 import type { BookId, DeviceId, EntryId } from './id.ts'
 import { merge } from './merge.ts'
+import type { Money } from './money.ts'
 import { saveEntries, type Arrival, type Saving, type Store, type Stored } from './save.ts'
 import { fillTables, tableOf, type Row } from './tables.ts'
 import { arrivals, histories } from './testing/histories.ts'
 import { features, groups } from './testing/made-feature.ts'
 import { madeUpId, madeUpText as write } from './testing/made-up.ts'
 import { memoryBench } from './testing/memory-store.ts'
-import { STORE_CASES, textOf } from './testing/store-cases.ts'
+import { textOf } from './testing/store-cases.ts'
 
 const book = { id: madeUpId('book') as BookId, features, tables: [groups] }
 
@@ -59,12 +62,6 @@ const open = async (entries: readonly Arrival[] = BASE) => {
 }
 const same = (entries: readonly Arrival[], tables = book) =>
   textOf({ saves: 0, ...wanted(entries, tables) })
-
-describe('the simple store', () => {
-  test.each(Object.entries(STORE_CASES))('%s', async (_, run) => {
-    await run(async () => memoryBench())
-  })
-})
 
 describe('a save', () => {
   test('has the entries and the totals in one step, or nothing, wherever the app closes', async () => {
@@ -180,6 +177,28 @@ describe('a save', () => {
     waiting.length = 0
     await saving
     expect(await held(store)).toBe(same([...BASE, B]))
+  })
+
+  test.each([
+    ['that never arrived', undefined],
+    ['that cannot be right', spend(11, { amount: money(-1) })],
+    ['that cannot be read', '{"a":'],
+  ])('leaves an expense in the balance that was taken out for one %s', async (_, text) => {
+    const double = (of: string, stays: string, at: number) =>
+      write('remove', { of: id(of), saw: [id(of)], stays: id(stays) }, at)
+    const { store } = await open([...BASE, ...(text ? [arrival('gone', text)] : [])])
+    await saveEntries(store, book, [
+      arrival('B', spend(12, { amount: money(20) })),
+      arrival('C', spend(13, { amount: money(300) })),
+      arrival('x', double('gone', 'B', 20)),
+      arrival('y', double('C', 'gone', 21)),
+    ])
+    const { tables } = await store.read()
+    const own = [...tables.get('moves')!.values()] as (Row & Part)[]
+    expect(own.map(({ entry }) => entry)).toEqual([id('A'), id('B'), id('C')])
+    const { counted } = tables.get('balances')!.get(id('cash')) as { counted: Money }
+    // 900 less 5, 20 and 300
+    expect(addUp(counted, own, day('2027-01-31')).amount).toEqual(money(575))
   })
 
   test('without an entry brings the tables up to date, and drops one that no longer comes', async () => {
