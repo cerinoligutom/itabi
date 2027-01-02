@@ -2,9 +2,10 @@ import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 
+import type { Checked } from './book.ts'
 import { readEntry } from './entry.ts'
 import type { BookId, EntryId } from './id.ts'
-import { merge, setterOf } from './merge.ts'
+import { merge, removedIn, setterOf } from './merge.ts'
 import { entryOf, kind, oneOf, text } from './shapes.ts'
 import { madeUpId, madeUpText as write } from './testing/made-up.ts'
 import { TEN } from './testing/ten.ts'
@@ -481,13 +482,15 @@ describe('a double', () => {
   })
 })
 
+// GitHub's computers took more than six times as long as a Mac for these, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
 describe('many doubles', () => {
   /**
    * The slow way, as rules 3 and 4 of decision 0001 say it: for each double, in the order, every way is looked at
-   * again. Without the doubles, merge() says what was taken out before the first of them.
+   * again. Without the doubles, removedIn() says what was taken out before the first of them.
    */
-  const slowly = (readings: ReturnType<typeof read>, waiting: ReadonlySet<EntryId>) => {
-    const { checked } = merge(readings, BOOK, features, waiting)
+  const slowly = (checked: ReadonlyMap<EntryId, Checked>) => {
     const doubles = new Map<EntryId, { of: EntryId; saw: EntryId[]; stays: EntryId }>()
     const putbacks: [EntryId, EntryId][] = []
     for (const [name, one] of checked) {
@@ -496,8 +499,7 @@ describe('many doubles', () => {
       if (what === 'putback') putbacks.push([name, body.of])
       if (what === 'remove' && body.stays) doubles.set(name, { ...body, stays: body.stays })
     }
-    const others = new Map([...readings].filter(([name]) => !doubles.has(name)))
-    const before = merge(others, BOOK, features, waiting).removed
+    const before = removedIn(new Map([...checked].filter(([name]) => !doubles.has(name))))
     const out = new Set(before.out)
     const by = new Map([...before.by].map(([name, removals]) => [name, [...removals]]))
     /** All that stay for one, by any way */
@@ -539,54 +541,61 @@ describe('many doubles', () => {
   ]
   const held = new Set([id('held')])
 
-  test('are taken out for one that stays as the slow way finds it, whatever they name', async () => {
-    const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
-    const all = [
-      ...names,
-      ...names,
-      ...names,
-      ...names,
-      'never',
-      'cash',
-      ...ODD.map(([name]) => name),
-    ]
-    // Without a bias, because small numbers would all pick the same few
-    const step = fc.record({
-      what: fc.constantFrom(...Array<'double'>(12).fill('double'), 'putback', 'remove', 'undo'),
-      of: fc.noBias(fc.constantFrom(...all)),
-      stays: fc.noBias(fc.constantFrom(...all)),
-      any: fc.noBias(fc.nat(999)),
-    })
-    const seen = { out: 0, back: 0, elsewhere: 0, odd: 0 }
-    await fc.assert(
-      fc.property(fc.array(step, { minLength: 25, maxLength: 45 }), (steps) => {
-        const texts: [string, string][] = names.map((name) => [name, spend(10)])
-        const putbacks: [name: string, of: string][] = []
-        steps.forEach(({ what, of, stays, any }, n) => {
-          const own = putbacks.filter(([, back], one) => back === of && (any >> one) % 4)
-          const made = {
-            double: () => remove([of, ...own.map(([one]) => one)], 20 + n, { stays: id(stays) }),
-            putback: () => putback(of, 20 + n),
-            remove: () => remove(of === stays ? [of] : [of, stays], 20 + n),
-            // Takes out any entry so far, a double or a putback included
-            undo: () => remove([texts[any % texts.length]![0]], 20 + n),
-          }[what]()
-          if (what === 'putback') putbacks.push([`${n}`, of])
-          texts.push([`${n}`, made])
-        })
-        const readings = read([...BASE, ...ODD, ...texts])
-        const { removed } = merge(readings, BOOK, features, held)
-        const { out, by, elsewhere, odd } = slowly(readings, held)
-        expect(removed).toEqual({ out, by })
-        seen.out += out.size
-        seen.back += by.size - out.size
-        seen.elsewhere += elsewhere
-        seen.odd += odd
-      }),
-      { numRuns: 1000 },
-    )
-    expect(Math.min(...Object.values(seen))).toBeGreaterThan(25)
-  })
+  test(
+    'are taken out for one that stays as the slow way finds it, whatever they name',
+    SLOW,
+    async () => {
+      const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+      const all = [
+        ...names,
+        ...names,
+        ...names,
+        ...names,
+        'never',
+        'cash',
+        ...ODD.map(([name]) => name),
+      ]
+      const logs = names.map((name) => [name, spend(10)] as const)
+      // The same in every history, so they are read once
+      const same = read([...BASE, ...ODD, ...logs])
+      // Without a bias, because small numbers would all pick the same few
+      const step = fc.record({
+        what: fc.constantFrom(...Array<'double'>(12).fill('double'), 'putback', 'remove', 'undo'),
+        of: fc.noBias(fc.constantFrom(...all)),
+        stays: fc.noBias(fc.constantFrom(...all)),
+        any: fc.noBias(fc.nat(999)),
+      })
+      const seen = { out: 0, back: 0, elsewhere: 0, odd: 0 }
+      await fc.assert(
+        fc.property(fc.array(step, { minLength: 25, maxLength: 45 }), (steps) => {
+          const texts: (readonly [string, string])[] = [...logs]
+          const putbacks: [name: string, of: string][] = []
+          steps.forEach(({ what, of, stays, any }, n) => {
+            const own = putbacks.filter(([, back], one) => back === of && (any >> one) % 4)
+            const made = {
+              double: () => remove([of, ...own.map(([one]) => one)], 20 + n, { stays: id(stays) }),
+              putback: () => putback(of, 20 + n),
+              remove: () => remove(of === stays ? [of] : [of, stays], 20 + n),
+              // Takes out any entry so far, a double or a putback included
+              undo: () => remove([texts[any % texts.length]![0]], 20 + n),
+            }[what]()
+            if (what === 'putback') putbacks.push([`${n}`, of])
+            texts.push([`${n}`, made])
+          })
+          const readings = new Map([...same, ...read(texts.slice(logs.length))])
+          const { removed, checked } = merge(readings, BOOK, features, held)
+          const { out, by, elsewhere, odd } = slowly(checked as ReadonlyMap<EntryId, Checked>)
+          expect(removed).toEqual({ out, by })
+          seen.out += out.size
+          seen.back += by.size - out.size
+          seen.elsewhere += elsewhere
+          seen.odd += odd
+        }),
+        { numRuns: 1000 },
+      )
+      expect(Math.min(...Object.values(seen))).toBeGreaterThan(25)
+    },
+  )
 
   test.each(['never', 'wrong', 'text', 'newer', 'missing', 'held'])(
     'never go by way of what is no expense that counts: %s',
@@ -618,28 +627,27 @@ describe('many doubles', () => {
     ['each for the one before it', (at) => [at + 1, at]],
     // First each for the one after it, and then as many others for the first, from where the last is far away
     ['most for the far end', (at) => (at < 10_000 ? [at, at + 1] : [at + 1, 0])],
-  ])(
-    'in a long chain take no time, %s',
-    (_, pairOf) => {
-      const names = Array.from({ length: 20_001 }, (__, at) => `log ${at}`)
+  ])('in a long chain take no time, %s', SLOW, (_, pairOf) => {
+    const names = Array.from({ length: 20_001 }, (__, at) => `log ${at}`)
+    // They all have the same text, so it is read once
+    const log = readEntry(spend(10), features)
+    const logs = names.map((name) => [id(name), log] as const)
+    const timed = (pair: typeof pairOf) => {
       const doubles = names.slice(1).map((___, at) => {
-        const [of, stays] = pairOf(at)
+        const [of, stays] = pair(at)
         return [`x ${at}`, double(names[of]!, names[stays]!, 11 + at)] as const
       })
-      const readings = read([
-        ...BASE,
-        ...names.map((name) => [name, spend(10)] as const),
-        ...doubles,
-      ])
+      const readings = new Map([...read(BASE), ...logs, ...read(doubles)])
       const start = performance.now()
       const { removed } = merge(readings, BOOK, features)
-      // A small part of a second. Looking at the whole chain for each of them takes far longer
-      expect(performance.now() - start).toBeLessThan(2000)
       expect(removed.out.size).toBe(20_000)
-      // Reading the texts takes most of the time
-    },
-    20_000,
-  )
+      return performance.now() - start
+    }
+    // As many doubles without a chain, all for the first one, show how fast this computer is
+    const plain = timed((at) => [at + 1, 0])
+    // About the same. Looking at much of the chain for each of them takes about 20 times as long, or far longer
+    expect(timed(pairOf) / plain).toBeLessThan(8)
+  })
 })
 
 describe('a feature that was switched off', () => {

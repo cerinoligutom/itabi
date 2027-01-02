@@ -44,14 +44,20 @@ const wanted = (entries: readonly Arrival[], { tables } = book) => {
 }
 const held = async (store: Store, { saves } = { saves: 0 }) =>
   textOf({ ...(await store.read()), saves })
-/** A store that notes what it is asked to save */
+/** A store that notes what it gave back, and what it is asked to save */
 const noting = (store: Store) => {
+  const reads: Stored[] = []
   const savings: Saving[] = []
+  const read: Store['read'] = async () => {
+    const all = await store.read()
+    reads.push(all)
+    return all
+  }
   const save: Store['save'] = async (saving) => {
     savings.push(saving)
     return store.save(saving)
   }
-  return { savings, store: { ...store, save } }
+  return { reads, savings, store: { read, save } }
 }
 const open = async (entries: readonly Arrival[] = BASE) => {
   const bench = memoryBench()
@@ -273,42 +279,51 @@ test('the device in the label is kept, and a broken entry of a phone does not br
   expect(await isIn(more.with(1, { ...more[1]!, device: phone }))).toBeUndefined()
 })
 
+// GitHub's computers took more than six times as long as a Mac for these, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
 describe('made-up histories', () => {
   const asArrivals = (texts: [EntryId, string][]) =>
     texts.map(([one, text]): Arrival => ({ id: one, text, device: JSON.parse(text).by }))
 
-  test('the tables come out the same one entry at a time, and each time only what differs is written', async () => {
-    const seen = { put: 0, drop: 0, kept: 0 }
-    await fc.assert(
-      fc.asyncProperty(histories('made/group'), async (texts) => {
-        const { store, savings } = await open([])
-        const all = asArrivals(texts)
-        let before = new Map() as Stored['tables']
-        for (const [at, one] of all.entries()) {
-          await saveEntries(store, book, [one])
-          const { tables } = await store.read()
-          const { entries, put, drop } = savings.at(-1)!
-          expect([savings.length, entries]).toEqual([at + 1, [one]])
-          const isOld = ({ table, key, row }: Saving['put'][number]) =>
-            isDeepStrictEqual(before.get(table)?.get(key), row)
-          expect(put.filter(isOld)).toEqual([])
-          expect(drop.filter(({ table, key }) => !before.get(table)?.has(key))).toEqual([])
-          seen.put += put.length
-          seen.drop += drop.length
-          seen.kept += [...tables.values()].reduce((sum, { size }) => sum + size, -put.length)
-          before = tables
-        }
-        const text = same(all)
-        expect(await held(store)).toBe(text)
-        const { store: once } = await open(all)
-        expect(await held(once)).toBe(text)
-      }),
-      { numRuns: 15 },
-    )
-    expect(Math.min(seen.put, seen.drop, seen.kept)).toBeGreaterThan(5)
-  })
+  test(
+    'the tables come out the same one entry at a time, and each time only what differs is written',
+    SLOW,
+    async () => {
+      const seen = { put: 0, drop: 0, kept: 0 }
+      await fc.assert(
+        fc.asyncProperty(histories('made/group'), async (texts) => {
+          const { store, reads, savings } = await open([])
+          const all = asArrivals(texts)
+          for (const [at, one] of all.entries()) {
+            await saveEntries(store, book, [one])
+            // What it read before it saved, which is what the save before it left
+            const before = reads.at(-1)!.tables
+            const { entries, put, drop } = savings.at(-1)!
+            expect([savings.length, entries]).toEqual([at + 1, [one]])
+            const isThere = ({ table, key }: Saving['drop'][number]) =>
+              !!before.get(table)?.has(key)
+            const isOld = ({ table, key, row }: Saving['put'][number]) =>
+              isDeepStrictEqual(before.get(table)?.get(key), row)
+            expect(put.filter(isOld)).toEqual([])
+            expect(drop.every(isThere)).toBe(true)
+            seen.put += put.length
+            seen.drop += drop.length
+            const changed = put.filter(isThere).length + drop.length
+            seen.kept += [...before.values()].reduce((sum, { size }) => sum + size, -changed)
+          }
+          const text = same(all)
+          expect(await held(store)).toBe(text)
+          const { store: once } = await open(all)
+          expect(await held(once)).toBe(text)
+        }),
+        { numRuns: 15 },
+      )
+      expect(Math.min(seen.put, seen.drop, seen.kept)).toBeGreaterThan(5)
+    },
+  )
 
-  test('any order of arrival gives the same tables, in pieces of any size', async () => {
+  test('any order of arrival gives the same tables, in pieces of any size', SLOW, async () => {
     const pieces = fc.array(fc.integer({ min: 1, max: 30 }), { minLength: 3, maxLength: 8 })
     await fc.assert(
       fc.asyncProperty(arrivals('made/group'), pieces, async ([texts, mixed], sizes) => {
