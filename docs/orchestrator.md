@@ -81,13 +81,15 @@ id=$(gh pr view 31 --json state,headRefOid --jq 'select(.state == "MERGED").head
 
 Go on only if it prints `merged:` with an ID, and below that nothing but `!! .env.worktree` and `!! node_modules/`. The set-up makes those two by itself. Look at anything else, and save it outside the worktree or ask the owner. Orca deletes files that git ignores, such as `*.local`, without a word. Then run the check again.
 
-**Then its database, for either kind.** From the main checkout, once it is on the latest `main`:
+**Then its database, for either kind.** From the main checkout, on the latest `main`, with the path as `git worktree list` shows it:
 
 ```sh
 node scripts/worktree/remove.ts /PATH/TO/WORKTREE
 ```
 
-It removes the container that the set-up made for this folder, and no other. It says so if there is none, as with an older worktree. Without this step the container stays, and Orca does not mention it. It also works if the folder is already gone. If it says that Docker has to run, start Docker and try again.
+Go on only if it says that it removed the database, or that there is none, as with an older worktree. Then remove the worktree straight away and run no tests in between, because they make the database again. Without this step its container stays, and Orca does not mention it.
+
+If Docker does not answer, it could not look and ends with an error. Start Docker and run it again. It can always be run again, also once the folder is gone. If a new worktree stands at the same path by then, it takes that one's database. That does no harm, because the next test makes it again.
 
 **The builder's:**
 

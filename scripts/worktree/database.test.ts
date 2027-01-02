@@ -1,120 +1,139 @@
-// The set-up and the clean-up, with stand-ins for Docker and pnpm that write down what they are asked
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+// With the real Docker, and worktrees in a temporary folder. What needs none is asked with a Docker that does not answer
+import { execFileSync, spawn } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { beforeAll, expect, onTestFinished, test } from 'vitest'
+
+import { nameFor, removeDatabase } from './database.ts'
+
+const IMAGE = /const IMAGE = '(.+)'/.exec(readFileSync('scripts/worktree/database.ts', 'utf8'))![1]!
+const OFF = { DOCKER_HOST: 'unix:///nowhere' }
+const SET_UP = resolve('scripts/worktree/setup.ts')
+const REMOVE = resolve('scripts/worktree/remove.ts')
+const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
 
 let home: string
-beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'itabi-worktree-')))
-  spawnSync('git', ['init', '-q', home])
-  const stand = (name: string, script: string) =>
-    writeFileSync(join(home, name), `#!/bin/sh\n${script}`, { mode: 0o755 })
-  stand('pnpm', '')
-  stand(
-    'docker',
-    `echo "$*" >> "$HOME/calls"
-case "$1" in
-  info) test -n "$RUNS" ;;
-  ps) printf '%s' "$OURS" ;;
-  run) echo made ;;
-esac`,
-  )
+let main: string
+beforeAll(() => {
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), 'itabi-worktree-')))
+  main = join(home, 'main')
+  mkdirSync(join(home, 'bin'))
+  writeFileSync(join(home, 'bin/pnpm'), '#!/bin/sh\n', { mode: 0o755 })
+  execFileSync('git', ['init', '-q', main])
+  const who = ['-c', 'user.name=a', '-c', 'user.email=a@example.com']
+  git(...who, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'a')
+  return () => rmSync(home, { recursive: true, force: true })
 })
-afterEach(() => rmSync(home, { recursive: true, force: true }))
+const git = (...args: string[]) => execFileSync('git', args, { cwd: main })
 
-const run = (script: string, env: Record<string, string> = {}, folder = home) => {
-  rmSync(join(home, 'calls'), { force: true })
-  const { status, stdout, stderr } = spawnSync(
-    'node',
-    [resolve('scripts/worktree', script), folder],
-    {
-      cwd: home,
-      encoding: 'utf8',
-      env: { PATH: `${home}:${process.env.PATH}`, HOME: home, ...env },
-    },
-  )
-  const calls = join(home, 'calls')
-  return {
-    status,
-    says: stdout + stderr,
-    calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [],
-  }
+const worktree = (name: string) => {
+  const folder = join(home, name)
+  git('worktree', 'add', '-q', '--detach', folder)
+  return folder
 }
-const settings = () => readFileSync(join(home, '.env.worktree'), 'utf8')
-const password = () => /^DATABASE_PASSWORD=(.+)$/m.exec(settings())?.[1]
-const ask = (folder = home) =>
-  `ps --all --quiet --no-trunc --filter label=com.zeferinix.itabi.worktree=${folder}`
-
-test('without Docker, the set-up does the rest, says what is missing and ends well', () => {
-  const { status, says, calls } = run('setup.ts')
-  expect(status).toBe(0)
-  expect(says).toContain('is ready')
-  expect(says).toContain('ONLY THE DATABASE IS MISSING')
-  expect(says).toContain('Docker is not installed or not running')
-  expect(calls).toEqual(['info'])
-  expect(settings()).toContain('DATABASE_PORT=')
-  expect(password()).toBeUndefined()
-  // So nothing stands in the way of removing it
-  expect(run('remove.ts')).toMatchObject({ status: 0, calls: ['info'] })
-})
-
-test('the set-up makes one database, and starts that one again', () => {
-  const first = run('setup.ts', { RUNS: '1' })
-  const made = first.calls.find((call) => call.startsWith('run '))
-  const port = /^DATABASE_PORT=(\d+)$/m.exec(settings())?.[1]
-  expect(made).toContain(`--name itabi-postgres-${port} `)
-  expect(made).toContain(`--label com.zeferinix.itabi.worktree=${home} `)
-  expect(made).toContain(`--publish 127.0.0.1:${port}:5432 `)
-  expect(made).toMatch(/ postgres@sha256:[a-f0-9]{64}$/)
-  // Other people on the computer can see what a command was given, and a log keeps what was printed
-  const secret = password()!
-  expect(secret).toMatch(/^[a-f0-9]{48}$/)
-  expect(made + first.says).not.toContain(secret)
-
-  const again = run('setup.ts', { RUNS: '1', OURS: 'abc' })
-  expect(again.calls.slice(0, 3)).toEqual(['info', ask(), 'start abc'])
-  expect(again.calls.join()).not.toMatch(/\b(rm|run)\b/)
-  expect(password()).toBe(secret)
-})
-
-test('the set-up adds what an older settings file lacks, and keeps the rest', () => {
-  const old = 'WEB_PORT=4910\nAPI_PORT=4911\nMETRO_PORT=4912\nDATABASE_NAME=itabi_old\n'
-  writeFileSync(join(home, '.env.worktree'), old)
-  run('setup.ts')
-  for (const line of old.trim().split('\n')) expect(settings()).toContain(line)
-  expect(settings()).toContain('DATABASE_PORT=4913')
-})
-
-test('the set-up replaces what an earlier worktree in the same folder left', () => {
-  const { calls } = run('setup.ts', { RUNS: '1', OURS: 'abc' })
-  expect(calls.slice(0, 3)).toEqual(['info', ask(), 'rm --force --volumes abc'])
-  expect(calls[3]).toMatch(/^run /)
-})
-
-test('the clean-up removes the database of this worktree and asks Docker for nothing else', () => {
-  expect(run('remove.ts', { RUNS: '1', OURS: 'abc' })).toMatchObject({
-    status: 0,
-    calls: ['info', ask(), 'rm --force --volumes abc'],
+const withDatabase = (name: string) => {
+  const folder = worktree(name)
+  onTestFinished(() => void removeDatabase(folder))
+  return folder
+}
+const run = (script: string, args: string[], cwd = home, env = {}) =>
+  new Promise<{ status: number | null; says: string }>((done) => {
+    const { ORCA_WORKSPACE_NAME: _, ...rest } = process.env
+    const path = `${join(home, 'bin')}:${process.env.PATH}`
+    const child = spawn('node', [script, ...args], { cwd, env: { ...rest, PATH: path, ...env } })
+    let says = ''
+    for (const from of [child.stdout, child.stderr]) from.on('data', (text) => (says += text))
+    child.on('close', (status) => done({ status, says }))
   })
-  expect(run('remove.ts', { RUNS: '1' })).toMatchObject({ status: 0, calls: ['info', ask()] })
+
+test('each worktree gets one database, which goes with it and leaves nothing', async () => {
+  // Two set-ups at once for the first, and a second one whose name differs by a space at the end
+  const [one, two] = [withDatabase('a'), withDatabase('a ')]
+  const ran = await Promise.all([one, one, two].map((folder) => run(SET_UP, [], folder)))
+  for (const { status, says } of ran) {
+    expect(status).toBe(0)
+    expect(says).not.toContain('NO DATABASE')
+  }
+  const look = (folder: string) => JSON.parse(docker('inspect', nameFor(folder)))[0]
+  const made = look(one)
+  expect(made.Config).toMatchObject({
+    Image: IMAGE,
+    Labels: { 'com.zeferinix.itabi.worktree': one },
+  })
+  expect(made.Mounts).toEqual([])
+  expect(made.HostConfig.AutoRemove).toBe(true)
+  expect(made.NetworkSettings.Ports['5432/tcp']).toMatchObject([{ HostIp: '127.0.0.1' }])
+  const password = made.Config.Env.find((line: string) => line.startsWith('POSTGRES_PASSWORD='))
+  expect(ran[0]!.says).not.toContain(password.split('=')[1])
+  expect(readFileSync(join(one, '.env.worktree'), 'utf8')).toMatch(/^(\w+_PORT=\d+\n){3}$/)
+
+  expect(await run(REMOVE, [one])).toEqual({ status: 0, says: `Removed the database of ${one}\n` })
+  expect(await run(REMOVE, [one])).toMatchObject({
+    status: 0,
+    says: expect.stringMatching(/There is no database of/),
+  })
+  expect(look(two).State.Running).toBe(true)
+  // A folder that is gone already
+  git('worktree', 'remove', '--force', two)
+  expect(await run(REMOVE, [two])).toEqual({ status: 0, says: `Removed the database of ${two}\n` })
+  expect(docker('ps', '-aq', '--filter', `name=${nameFor(two)}`)).toBe('')
+}, 90_000)
+
+test('a container that only has the name is neither used nor removed', async () => {
+  const folder = worktree('b')
+  const name = nameFor(folder)
+  docker('create', '--name', name, '--tmpfs', '/var/lib/postgresql', IMAGE)
+  onTestFinished(() => void docker('rm', name))
+  const { status, says } = await run(SET_UP, [], folder)
+  expect({ status, says }).toMatchObject({
+    status: 0,
+    says: expect.stringMatching(/NO DATABASE[^]*is not the database of/),
+  })
+  expect(await run(REMOVE, [folder])).toMatchObject({
+    status: 1,
+    says: expect.stringMatching(/is not the database of/),
+  })
+  expect(docker('ps', '-aq', '--filter', `name=${name}`)).not.toBe('')
+}, 90_000)
+
+test('without Docker, the set-up does the rest and ends well, and the clean-up does not', async () => {
+  const folder = worktree('c')
+  const { status, says } = await run(SET_UP, [], folder, OFF)
+  expect(status).toBe(0)
+  expect(says).toMatch(/c is ready:[^]*NO DATABASE[^]*Docker does not answer/)
+  for (const path of [folder, join(home, 'gone')])
+    expect(await run(REMOVE, [path], home, OFF)).toMatchObject({
+      status: 1,
+      says: expect.stringMatching(/may still have a database/),
+    })
 })
 
-test('the clean-up needs a path, and takes that of a folder that is gone', () => {
-  const gone = join(home, 'gone')
-  expect(run('remove.ts', { RUNS: '1', OURS: 'abc' }, gone).calls).toEqual([
-    'info',
-    ask(gone),
-    'rm --force --volumes abc',
-  ])
-  expect(run('remove.ts', { RUNS: '1', OURS: 'abc' }, '')).toMatchObject({ status: 1, calls: [] })
-})
-
-test('the clean-up stops if there is a database that it cannot reach', () => {
-  run('setup.ts', { RUNS: '1' })
-  const { status, says } = run('remove.ts')
-  expect(status).not.toBe(0)
-  expect(says).toContain('Start Docker')
+test('the clean-up takes the full path of a worktree, and nothing else', async () => {
+  const folder = worktree('d')
+  const link = join(home, 'link')
+  symlinkSync(folder, link)
+  for (const [path, why] of [
+    [undefined, 'not a full path'],
+    ['.', 'not a full path'],
+    [`${folder}/`, 'not a full path'],
+    [`${folder}/../d`, 'not a full path'],
+    [link, 'is a link'],
+    [join(link, 'inside'), 'behind one'],
+    [main, 'is the main checkout'],
+    [home, 'or no worktree'],
+  ] as const) {
+    const ran = await run(REMOVE, path === undefined ? [] : [path], folder, OFF)
+    expect(ran.status).toBe(1)
+    expect(ran.says).toContain(why)
+  }
 })

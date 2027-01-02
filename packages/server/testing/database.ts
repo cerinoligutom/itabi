@@ -5,21 +5,28 @@ import { inject } from 'vitest'
 
 import type {} from './start.ts'
 
-/** An empty database, for one file of tests */
+/** An empty database of its own. Whoever opens one hands `close` to onTestFinished or afterAll straight away */
 export const testDatabase = async () => {
-  const database = inject('database')
-  if ('missing' in database) throw new Error(`These tests need a database. ${database.missing}`)
-  const name = `test_${randomBytes(8).toString('hex')}`
-  const admin = new pg.Client(database.url)
-  await admin.connect()
-  await admin.query(`create database ${name}`)
-  const url = new URL(database.url)
-  url.pathname = name
-  const pool = new pg.Pool({ connectionString: url.href, max: 12 })
+  const server = inject('database')
+  if ('missing' in server) throw new Error(`These tests need a database. ${server.missing}`)
+  const { host, port, user, password } = server
+  const database = `test_${randomBytes(8).toString('hex')}`
+  const admin = new pg.Client({ host, port, user, password, database: user })
+  const pool = new pg.Pool({ host, port, user, password, database, max: 12 })
   const close = async () => {
-    await pool.end()
-    await admin.query(`drop database ${name} with (force)`)
-    await admin.end()
+    try {
+      await pool.end()
+      await admin.query(`drop database if exists ${database} with (force)`)
+    } finally {
+      await admin.end()
+    }
+  }
+  try {
+    await admin.connect()
+    await admin.query(`create database ${database}`)
+  } catch (error) {
+    await close().catch(() => {})
+    throw error
   }
   return { pool, close }
 }
