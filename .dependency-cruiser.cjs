@@ -6,10 +6,11 @@ module.exports = {
       name: 'features-stay-apart',
       comment: 'A feature uses another one only through its feature.ts',
       severity: 'error',
-      from: { path: '^packages/features/([^/]+)/' },
+      // A file beside the features counts as one of its own
+      from: { path: '^packages/features/([^/]+)' },
       to: {
         path: '^packages/features/([^/]+)/',
-        pathNot: ['^packages/features/$1/', '/feature\\.ts$'],
+        pathNot: ['^packages/features/$1/', '^packages/features/[^/]+/feature\\.ts$'],
       },
     },
     {
@@ -18,7 +19,7 @@ module.exports = {
         'Everything uses the core. The core uses nothing of ours, and knows no feature by name',
       severity: 'error',
       from: { path: '^packages/core/' },
-      to: { path: '^(apps|packages)/', pathNot: '^packages/core/' },
+      to: { path: '^(apps|packages|scripts|docs|\\.[^.][^/]*)/', pathNot: '^packages/core/' },
     },
     {
       name: 'plain-core-and-features',
@@ -32,7 +33,7 @@ module.exports = {
       comment: 'A feature hands over what to show. The apps draw it',
       severity: 'error',
       from: { path: '^packages/(core|features)/' },
-      to: { path: '(^|/node_modules/)(@expo/|expo|react|vue|nuxt|@nuxt/|@vue/)' },
+      to: { path: '(^|/node_modules/)(@?expo|@?react|@?vue|@?nuxt|reka-ui)' },
     },
     {
       name: 'apps-are-on-top',
@@ -46,7 +47,37 @@ module.exports = {
       comment: 'Better Auth says who is signed in. Who may do what is decided in packages/roles',
       severity: 'error',
       from: {},
-      to: { path: 'better-auth/.*plugins/(admin|organization|access)' },
+      // Also the file that hands out all of its plugins for the server
+      to: {
+        path: 'better-auth/(.*plugins/(admin|organization|access)|(dist/)?plugins($|/index\\.))',
+      },
+    },
+    {
+      name: 'server-cannot-unlock',
+      comment: 'The server cannot read an entry. Of the encryption it gets the fingerprint only',
+      severity: 'error',
+      // Nuxt runs what stands in apps/web/server on the server
+      from: { path: '^(packages|apps/web)/server/', pathNot: TESTS },
+      to: {
+        path: '^packages/parts/encryption/',
+        pathNot: '^packages/parts/encryption/fingerprint\\.ts$',
+        reachable: true,
+      },
+    },
+    {
+      name: 'one-door-to-locks',
+      comment:
+        'Only the encryption part uses the library that unlocks, so the server cannot get to it by a detour',
+      severity: 'error',
+      from: { pathNot: ['^packages/parts/encryption/', TESTS] },
+      to: { path: 'sodium' },
+    },
+    {
+      name: 'no-tests-in-code',
+      comment: 'A test may use more than the code may, so the code would get that by way of it',
+      severity: 'error',
+      from: { pathNot: TESTS },
+      to: { path: TESTS },
     },
     {
       name: 'one-door-to-services',
@@ -57,10 +88,9 @@ module.exports = {
     },
   ],
   options: {
-    doNotFollow: { path: 'node_modules' },
+    // The folder, and not a file or a folder that only has it in its name
+    doNotFollow: { path: '(^|/)node_modules(/|$)' },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: 'tsconfig.base.json' },
-    // Folders that a tool makes, such as .nuxt. Not “..”, which is a way out of the repository
-    exclude: { path: '^\\.[^.]' },
   },
 }
