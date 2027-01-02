@@ -1,5 +1,6 @@
 // The way into the core
-export { balancesOn, type Balance, type Balances, type Move, type Question } from './balances.ts'
+export { addUp, balancesOn } from './balances.ts'
+export type { Balance, Balances, Move, Part, Question } from './balances.ts'
 export { checkBook, type Checked } from './book.ts'
 export { day, type Day } from './day.ts'
 export { readEntry, writeEntry, type Reading } from './entry.ts'
@@ -13,3 +14,4 @@ export type { Currency, Money, Sum } from './money.ts'
 export { convert, rate, type Rate } from './rate.ts'
 export * as shapes from './shapes.ts'
 export type { Line } from './shapes.ts'
+export { fillTables, tableOf, type Book, type Row, type Table } from './tables.ts'

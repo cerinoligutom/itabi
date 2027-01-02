@@ -3,7 +3,7 @@ import type { Day } from './day.ts'
 import type { DeviceId, EntryId } from './id.ts'
 import type { Kinds, Written } from './kinds.ts'
 import { listed, setterOf, type Journal } from './merge.ts'
-import { exact, money, type Money, type Sum } from './money.ts'
+import { exact, money, total, type Money, type Sum } from './money.ts'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -51,6 +51,7 @@ export type Move = {
   readonly written: Written
   /** Below zero for what leaves the account. A fee is part of it */
   readonly amount: Money
+  readonly day: Day
   /** When its day starts in UTC */
   readonly midnight: number
   /** The entry that set its day */
@@ -88,7 +89,7 @@ export const movesIn = (journal: Journal): { moves: Map<EntryId, Move[]>; apart:
     const midnight = Date.parse(day)
     for (const [account, minor] of sides) {
       const own = { id, written: now.written, amount: money(minor, currency) }
-      listed(moves, account).push({ ...own, midnight, setter, set })
+      listed(moves, account).push({ ...own, day, midnight, setter, set })
     }
   }
   return { moves, apart }
@@ -253,16 +254,50 @@ const inSight = (entries: Journal['entries']) => {
   return { accounts, currencies }
 }
 
-/**
- * What is in each account on a day, as rules 5, 6 and 8 of decision 0001 have it, from what merge() gave. `labels`
- * has the device in the label of each entry, at least of those whose text names none. Such an entry never counts,
- * but its number is part of what its device wrote.
- */
-export const balancesOn = <Features extends Kinds>(
-  merged: Journal<Features>,
+/** What counts towards a balance. `isIn` says whether the last count has it already, and is undefined while the app asks */
+export type Part = {
+  readonly amount: Money
+  readonly day: Day
+  readonly isIn?: boolean | undefined
+}
+
+/** Adds up a balance as rule 5 has it: what the last count says, and what is not in it up to the day on screen */
+export const addUp = <One extends Part>(
+  counted: Money,
+  parts: Iterable<One>,
   day: Day,
+): { amount: Sum; held: One[] } => {
+  const held: One[] = []
+  const sums: Sum[] = [counted]
+  for (const one of parts) {
+    if (!one.isIn && one.day > day) continue
+    held.push(one)
+    if (!one.isIn) sums.push(one.amount)
+  }
+  return { amount: total(sums, counted.currency), held }
+}
+
+/** What is known of an account, whatever the day on screen is */
+export type Standing = {
+  readonly last: Count
+  readonly parts: readonly (Part & { readonly move: Move })[]
+  readonly unexplained: Balance['unexplained']
+}
+export type Standings = Omit<Balances, 'accounts'> & {
+  readonly accounts: ReadonlyMap<EntryId, Standing>
+  /** The entries that only go wrong together. They are in no sum */
+  readonly apart: ReadonlySet<EntryId>
+}
+
+/**
+ * All of a balance that does not depend on a day, as rules 5, 6 and 8 of decision 0001 have it, from what merge()
+ * gave. `labels` has the device in the label of each entry, at least of those whose text names none. Such an entry
+ * never counts, but its number is part of what its device wrote.
+ */
+export const standingsIn = <Features extends Kinds>(
+  merged: Journal<Features>,
   labels: ReadonlyMap<EntryId, DeviceId>,
-): Balances => {
+): Standings => {
   const journal = merged as unknown as Journal
   const { entries, checked } = journal
   const { moves, apart } = movesIn(journal)
@@ -272,23 +307,19 @@ export const balancesOn = <Features extends Kinds>(
   const sight = inSight(entries)
 
   const isInside = (move: Move, count: Count) => isIn(move, count, stretches, answers)
-  const today = Date.parse(day)
 
   const questions: Question[] = [...apart].map((entry) => ({ asks: 'apart', entry }))
-  const accounts = new Map<EntryId, Balance>()
+  const accounts = new Map<EntryId, Standing>()
   for (const [account, currency] of sight.accounts) {
     const own = moves.get(account) ?? []
     const last = lasts.get(account)!
-    const held: Move[] = []
-    let amount = BigInt(last.amount.minor)
-    for (const move of own) {
-      const settled = isInside(move, last)
-      if (settled === undefined) {
-        questions.push({ asks: 'count', entry: move.id, count: last.id, day: move.setter })
-      }
-      if (!settled && move.midnight > today) continue
-      held.push(move)
-      if (!settled) amount += BigInt(move.amount.minor)
+    const parts = own.map((move) => {
+      const { amount, day } = move
+      return { amount, day, isIn: isInside(move, last), move }
+    })
+    for (const { isIn: settled, move } of parts) {
+      if (settled !== undefined) continue
+      questions.push({ asks: 'count', entry: move.id, count: last.id, day: move.setter })
     }
 
     const beyond = beyondOf(own, isInside)
@@ -303,12 +334,27 @@ export const balancesOn = <Features extends Kinds>(
       here = one
       rest = before
     }
-    accounts.set(account, {
+    accounts.set(account, { last, parts, unexplained })
+  }
+  return { accounts, currencies: sight.currencies, questions, apart }
+}
+
+/** What is in each account on a day. standingsIn() says what it needs */
+export const balancesOn = <Features extends Kinds>(
+  merged: Journal<Features>,
+  day: Day,
+  labels: ReadonlyMap<EntryId, DeviceId>,
+): Balances => {
+  const { accounts, currencies, questions } = standingsIn(merged, labels)
+  const balances = new Map<EntryId, Balance>()
+  for (const [account, { last, parts, unexplained }] of accounts) {
+    const { amount, held } = addUp(last.amount, parts, day)
+    balances.set(account, {
       last: last.id,
-      amount: exact(amount, currency),
-      moves: held,
+      amount,
+      moves: held.map(({ move }) => move),
       unexplained,
     })
   }
-  return { accounts, currencies: sight.currencies, questions }
+  return { accounts: balances, currencies, questions }
 }
