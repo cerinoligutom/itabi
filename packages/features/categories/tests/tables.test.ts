@@ -240,24 +240,31 @@ test('a row of a category has what holds now, without a word that is not known',
   expect(row('cakes')).toStrictEqual({ colour: 'red', name: 'Pies', isThere: true, by, written })
 })
 
+// GitHub's computers took about five times as long as a Mac for the slow ones, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
 describe('in made-up histories', () => {
-  test('no category is below itself, on a sixth level or under one with another `for`', async () => {
-    const seen = new Set<number>()
-    await fc.assert(
-      fc.property(histories(KIND), (texts) => {
-        for (const place of placesIn(journalOf(texts)).values()) {
-          let level = 1
-          for (let one = place.above; one; one = one.above) {
-            expect(one.for).toBe(place.for)
-            expect(++level).toBeLessThan(6)
+  test(
+    'no category is below itself, on a sixth level or under one with another `for`',
+    SLOW,
+    async () => {
+      const seen = new Set<number>()
+      await fc.assert(
+        fc.property(histories(KIND), (texts) => {
+          for (const place of placesIn(journalOf(texts)).values()) {
+            let level = 1
+            for (let one = place.above; one; one = one.above) {
+              expect(one.for).toBe(place.for)
+              expect(++level).toBeLessThan(6)
+            }
+            seen.add(level)
           }
-          seen.add(level)
-        }
-      }),
-      { numRuns: 300 },
-    )
-    expect(seen).toEqual(new Set([1, 2, 3, 4, 5]))
-  })
+        }),
+        { numRuns: 300 },
+      )
+      expect(seen).toEqual(new Set([1, 2, 3, 4, 5]))
+    },
+  )
 
   test('without the tables of this feature, those of the core stay the same', async () => {
     let own = 0
@@ -292,14 +299,18 @@ describe('in made-up histories', () => {
     expect(Math.min(seen.out, seen.apart)).toBeGreaterThan(50)
   })
 
-  test('any order of arrival gives the same, and each row is equal to its stored copy', async () => {
-    await fc.assert(
-      fc.property(arrivals(KIND), ([texts, mixed]) => {
-        const all = fill(texts)
-        expect(fill(mixed)).toStrictEqual(all)
-        expect(JSON.parse(JSON.stringify(all))).toStrictEqual(all)
-      }),
-      { numRuns: 200 },
-    )
-  })
+  test(
+    'any order of arrival gives the same, and each row is equal to its stored copy',
+    SLOW,
+    async () => {
+      await fc.assert(
+        fc.property(arrivals(KIND), ([texts, mixed]) => {
+          const all = fill(texts)
+          expect(fill(mixed)).toStrictEqual(all)
+          expect(JSON.parse(JSON.stringify(all))).toStrictEqual(all)
+        }),
+        { numRuns: 200 },
+      )
+    },
+  )
 })

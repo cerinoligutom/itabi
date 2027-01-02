@@ -440,6 +440,9 @@ describe('an app that does not know the kind of a feature', () => {
   })
 })
 
+// GitHub's computers took about five times as long as a Mac for the last of these, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
 describe('made-up histories', () => {
   const stored = (tables: ReturnType<typeof fillTables>): ReturnType<typeof listOf> =>
     JSON.parse(JSON.stringify(listOf(tables)))
@@ -478,14 +481,18 @@ describe('made-up histories', () => {
     expect(Math.min(seen.later, seen.open)).toBeGreaterThan(50)
   })
 
-  test('any order of arrival gives the same tables, and each row is equal to its stored copy', async () => {
-    await fc.assert(
-      fc.property(arrivals('made/group'), ([texts, mixed]) => {
-        const tables = fill(texts)
-        expect(listOf(fill(mixed))).toStrictEqual(listOf(tables))
-        expect(stored(tables)).toStrictEqual(listOf(tables))
-      }),
-      { numRuns: 200 },
-    )
-  })
+  test(
+    'any order of arrival gives the same tables, and each row is equal to its stored copy',
+    SLOW,
+    async () => {
+      await fc.assert(
+        fc.property(arrivals('made/group'), ([texts, mixed]) => {
+          const tables = fill(texts)
+          expect(listOf(fill(mixed))).toStrictEqual(listOf(tables))
+          expect(stored(tables)).toStrictEqual(listOf(tables))
+        }),
+        { numRuns: 200 },
+      )
+    },
+  )
 })
