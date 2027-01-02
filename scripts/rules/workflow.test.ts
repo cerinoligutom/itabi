@@ -191,7 +191,7 @@ const run = (job: Job | undefined, env: Record<string, string>) =>
 
 beforeAll(() => {
   mkdirSync(join(repo, '.github'), { recursive: true })
-  for (const dir of ['guarded', 'agreement'])
+  for (const dir of ['guarded', 'agreement', 'git'])
     cpSync(`scripts/${dir}`, join(repo, 'scripts', dir), { recursive: true })
   writeFileSync(join(repo, '.github/guarded.txt'), 'scripts\n.github\n')
   writeFileSync(join(repo, 'AGREEMENT.md'), '# Agreement, version 1\n')

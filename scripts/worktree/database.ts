@@ -3,6 +3,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 
+// For setup.ts and remove.ts as well, and for the pnpm that the set-up starts
+import '../git/by-folder.ts'
+
 // postgres:18.7-alpine, by its digest, so that the same one runs everywhere
 const IMAGE = 'postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5'
 const LABEL = 'com.zeferinix.itabi.worktree'

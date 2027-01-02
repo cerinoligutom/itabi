@@ -140,3 +140,13 @@ test('only what describes the rules as a whole is left out', () => {
   ])
   expect(differences({ target: 'branch' }, { target: 'tag' })).toHaveLength(1)
 })
+
+// gh asks git for the repository. This one answers nothing, so neither script gets further than its first question
+test.each(['compare', 'apply'])('%s means the repository of its folder, not of GIT_DIR', (name) => {
+  const gh = '#!/bin/sh\necho "GIT_DIR=$GIT_DIR" >> "$0.saw"\nexit 1\n'
+  writeFileSync(join(home, 'gh'), gh, { mode: 0o755 })
+  spawnSync('node', [`scripts/github/${name}.ts`], {
+    env: { ...process.env, PATH: `${home}:${process.env.PATH}`, GIT_DIR: '/nowhere' },
+  })
+  expect(readFileSync(join(home, 'gh.saw'), 'utf8')).toBe('GIT_DIR=\n')
+})

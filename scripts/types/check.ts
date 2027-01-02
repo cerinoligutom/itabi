@@ -5,6 +5,9 @@ import { relative } from 'node:path'
 
 import type TS from 'typescript'
 
+// With GIT_DIR set, git may list no file at all, and then none is missing
+import '../git/by-folder.ts'
+
 const { default: ts } = await import('typescript').catch((error: NodeJS.ErrnoException) => {
   if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error
   console.error('TypeScript is missing. Run “pnpm install” first')

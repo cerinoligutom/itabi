@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 let home = ''
 const git = (...args: string[]) =>
@@ -80,5 +80,16 @@ test('a change cannot take itself off the list', () => {
   write('.github/guarded.txt', '')
   write('packages/core/money.ts', 'export const money = 3\n')
   commit()
+  expect(check()).toBe('guarded=true')
+})
+
+test('another repository that GIT_DIR names is not the one that is checked', () => {
+  write('packages/core/money.ts', 'export const money = 2\n')
+  commit()
+  // There, nothing has changed since main
+  const other = join(home, '.git', 'other')
+  git('clone', '-q', '-b', 'main', '.', other)
+  onTestFinished(() => void vi.unstubAllEnvs())
+  vi.stubEnv('GIT_DIR', join(other, '.git'))
   expect(check()).toBe('guarded=true')
 })

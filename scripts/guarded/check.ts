@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 
+import '../git/by-folder.ts'
 import { guarded, read } from './guarded.ts'
 
 const base = process.argv[2]

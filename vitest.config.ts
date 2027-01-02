@@ -1,5 +1,8 @@
 import { configDefaults, defineConfig } from 'vitest/config'
 
+// Before any test starts, and for all that the tests start themselves
+import './scripts/git/by-folder.ts'
+
 const DOCKER = ['packages/server/**/*.test.ts', 'scripts/worktree/database.test.ts']
 
 export default defineConfig({

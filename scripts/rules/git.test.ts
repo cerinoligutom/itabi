@@ -1,0 +1,164 @@
+// Starts tests that use git the way “git rebase -x” would, with the variables of a repository made for it.
+// They run in a copy, and no command here inherits a variable of git. So even if by-folder.ts is missing or wrong,
+// only what was made here can change, never the repository these tests belong to
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import { afterAll, beforeAll, expect, test } from 'vitest'
+
+import { nameFor } from '../worktree/database.ts'
+import { CONFIG } from './lab.ts'
+
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'itabi-git-')))
+const copy = join(home, 'copy')
+const asked = join(home, 'asked')
+const clean: NodeJS.ProcessEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+  NO_COLOR: '1',
+  PATH: `${join(home, 'bin')}:${process.env.PATH}`,
+  TMPDIR: join(home, 'tmp'),
+}
+const who = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', [...who, '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: clean })
+
+beforeAll(() => {
+  for (const folder of ['bin', 'tmp', 'copy']) mkdirSync(join(home, folder))
+  // A Docker that only notes what it is asked, so that no container is made
+  writeFileSync(join(home, 'bin/docker'), `#!/bin/sh\necho "$*" >> '${asked}'\nexit 1\n`, {
+    mode: 0o755,
+  })
+  for (const path of new Set([...CONFIG, '.github', 'packages', 'scripts', 'vitest.config.ts']))
+    cpSync(path, join(copy, path), {
+      recursive: true,
+      filter: (from) => !/(^|\/)(node_modules|\.env[^/]*)$/.test(from),
+    })
+  symlinkSync(resolve('node_modules'), join(copy, 'node_modules'))
+  git(copy, 'init', '-q')
+})
+afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+/** A repository with a linked worktree in which something is staged, and the variables that lead there */
+const madeUp = (name: string) => {
+  const folder = join(home, name)
+  const main = join(folder, 'main')
+  const side = join(folder, 'side')
+  mkdirSync(main, { recursive: true })
+  git(main, 'init', '-q', '-b', 'main')
+  git(main, 'commit', '-q', '--allow-empty', '-m', 'first')
+  git(main, 'worktree', 'add', '-q', '-b', 'side', side)
+  writeFileSync(join(side, 'staged'), 'staged\n')
+  git(side, 'add', 'staged')
+  const dir = join(main, '.git/worktrees/side')
+  const variables = { GIT_DIR: dir, GIT_WORK_TREE: side, GIT_INDEX_FILE: join(dir, 'index') }
+  // Every file: commits, branches, worktrees, indexes, settings and what is checked out
+  const state = () =>
+    Object.fromEntries(
+      readdirSync(folder, { recursive: true, withFileTypes: true })
+        .filter((entry) => !entry.isDirectory())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .sort()
+        .map((path) => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]),
+    )
+  return { side, variables, state }
+}
+
+/** The names of the tests that passed and failed */
+const vitest = async (args: string[], env: object) => {
+  const report = join(mkdtempSync(join(home, 'report-')), 'report.json')
+  const how = ['run', '--reporter=json', `--outputFile=${report}`, ...args]
+  const options = { cwd: copy, env: { ...clean, ...env }, timeout: 170_000 }
+  const says = await new Promise<string>((done) => {
+    execFile('node', [resolve('node_modules/vitest/vitest.mjs'), ...how], options, (_, out, err) =>
+      done(`${out}\n${err}`),
+    )
+  })
+  if (!existsSync(report)) throw new Error(says)
+  const { testResults } = JSON.parse(readFileSync(report, 'utf8')) as {
+    testResults: { assertionResults: { title: string; status: string }[] }[]
+  }
+  const all = testResults.flatMap(({ assertionResults }) => assertionResults)
+  const names = (wanted: string) =>
+    all.filter(({ status }) => status === wanted).map(({ title }) => title)
+  return { passed: names('passed').sort(), failed: names('failed') }
+}
+
+// From each file that uses git, tests that commit and need no Docker. The two kinds of “pnpm test” run apart, because
+// the one with Docker starts with scripts/worktree/database.ts, which takes the variables away by itself
+test.each([
+  {
+    run: 'pnpm test, without Docker',
+    args: ['scripts/guarded/check.test.ts'],
+    names: ['a change to a guarded folder does', 'so does moving a file out of one'],
+  },
+  {
+    run: 'pnpm test, with Docker',
+    args: ['scripts/worktree/database.test.ts'],
+    names: ['the clean-up takes the full path of a worktree, and nothing else'],
+  },
+  {
+    run: 'pnpm rules',
+    args: ['--config', 'scripts/rules/vitest.config.ts', 'workflow.test.ts', 'rules.test.ts'],
+    names: [
+      'a new copy is refused, an old one does not block anybody',
+      'inspect the plain merge without running the proposed scripts',
+    ],
+  },
+])(
+  '$run: the repository that the variables of git lead to stays as it was',
+  async ({ run, args, names }) => {
+    const { side, variables, state } = madeUp(run)
+    const before = state()
+    expect(Object.keys(before).length).toBeGreaterThan(10)
+    const ran = await vitest([...args, '-t', names.join('|')], variables)
+    expect.soft(state()).toEqual(before)
+    expect.soft(ran).toEqual({ passed: names, failed: [] })
+    if (run !== 'pnpm test, with Docker') return
+    // What runs before the tests asks for the database of its own worktree
+    expect(readFileSync(asked, 'utf8')).toContain(nameFor(copy))
+    expect(readFileSync(asked, 'utf8')).not.toContain(nameFor(side))
+  },
+  180_000,
+)
+
+test('the check of types looks at the files of its own folder', () => {
+  const file = 'packages/parts/unnamed/index.ts'
+  mkdirSync(join(copy, 'packages/parts/unnamed'))
+  writeFileSync(join(copy, file), 'export const a = 1\n')
+  const { status, stderr } = spawnSync('node', ['scripts/types/check.ts'], {
+    cwd: copy,
+    encoding: 'utf8',
+    env: { ...clean, ...madeUp('types').variables },
+  })
+  expect(stderr).toContain(`${file}: no tsconfig.json names it`)
+  expect(status).toBe(1)
+})
+
+test('every variable of git goes, and no other', () => {
+  // The first is one that git itself does not count among those of a repository
+  const gone = ['GIT_TEMPLATE_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_AUTHOR_DATE', 'GIT_COMMON_DIR']
+  const env = { PATH: clean.PATH, GITHUB_OUTPUT: 'stays', GIT: 'stays' }
+  const names = execFileSync(
+    'node',
+    ['--import', resolve('scripts/git/by-folder.ts'), '-p', 'Object.keys(process.env).join()'],
+    { encoding: 'utf8', env: { ...env, ...Object.fromEntries(gone.map((name) => [name, home])) } },
+  )
+  expect(names.split(',').filter((name) => name.startsWith('GIT'))).toEqual([
+    'GITHUB_OUTPUT',
+    'GIT',
+  ])
+})
