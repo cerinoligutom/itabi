@@ -157,7 +157,12 @@ describe('sending again', () => {
 
 describe('a request that is cut off', () => {
   /** A list on one single connection, which breaks before or after the statement with that number. “unsent”: it stays open, and that one never leaves */
-  const cutting = async (at?: number, moment?: string, { options } = server.pool) => {
+  const cutting = async (
+    at?: number,
+    moment?: string,
+    { options } = server.pool,
+    first = async () => {},
+  ) => {
     const pool = new pg.Pool({ ...options, password: options.password, max: 1 })
     onTestFinished(() => pool.end())
     const statements: string[] = []
@@ -171,6 +176,7 @@ describe('a request that is cut off', () => {
       }
       const asks = async (...asked: [{ text: string }]) => {
         const now = statements.push(asked[0].text) === at
+        if (now) await first()
         if (now && moment === 'before') await cut()
         if (now && moment === 'unsent') throw new Error('it took too long')
         const answer = await query(...asked)
@@ -218,9 +224,9 @@ describe('a request that is cut off', () => {
   )
 
   test.each([
-    ['before', 'begin', 4],
-    ['before', 'commit', 10],
-    ['after', 'commit', 10],
+    ['before', 'begin', 5],
+    ['before', 'commit', 11],
+    ['after', 'commit', 11],
   ])('making the tables, cut off %s the %s, can be tried again', async (moment, statement, at) => {
     const { pool, close } = await testDatabase()
     onTestFinished(close)
@@ -231,6 +237,28 @@ describe('a request that is cut off', () => {
     await prepare(one)
     const book = id()
     expect(await cutOff.add(book, [writer(book)()])).toEqual([1])
+  })
+
+  test('two processes that make the tables at the same moment take turns', async () => {
+    const { pool, close } = await testDatabase()
+    onTestFinished(close)
+    // The first has seen that there is nothing yet, and stops there until the second waits for it. Then it breaks
+    let second: Promise<void> | undefined
+    let waited = false
+    const { pool: one, statements } = await cutting(5, 'before', pool, async () => {
+      let done = false
+      second = prepare(pool).finally(() => (done = true))
+      const waits = "select from pg_locks where locktype = 'advisory' and not granted"
+      while (!done && !waited) waited = (await pool.query(waits)).rowCount === 1
+    })
+    await expect(prepare(one)).rejects.toThrow()
+    expect(statements[4]).toBe('begin')
+    expect(waited).toBe(true)
+    await second
+    // Its connection is still open, and holds up nobody else
+    expect((await pool.query("select from pg_locks where locktype = 'advisory'")).rowCount).toBe(0)
+    const book = id()
+    expect(await (await openList(pool)).add(book, [writer(book)()])).toEqual([1])
   })
 
   test('a transaction that could not be taken back does not hold up the next writer', async () => {
