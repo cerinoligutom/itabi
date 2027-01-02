@@ -48,7 +48,7 @@ const objection = () => {
     .map((name) => remotes.filter((remote) => remote.toLowerCase() === name))
     .find((found) => found.length)
   const [remote, ...more] = named ?? remotes
-  if (!remote) return 'this folder has no remote'
+  if (!remote) return 'git names no remote for this folder'
   if (more.length) return 'this folder has several remotes, and none comes first'
   // Of one remote only, so a second line is a second address or an odd one, and neither passes
   const address = git('remote', 'get-url', '--all', '--', remote).replace(/\n$/, '')

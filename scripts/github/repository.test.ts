@@ -44,6 +44,12 @@ test.each<Case & { meant: string }>([
   { meant: 'above a fork', remotes: { origin: OTHER, upstream: SSH } },
   { meant: 'above a fork, in capitals', remotes: { origin: OTHER, Upstream: SSH } },
   { meant: 'beside another', remotes: { another: OTHER, origin: SSH } },
+  // gh goes by where the folder fetches from
+  {
+    meant: 'with a fork to push to',
+    remotes: { origin: SSH },
+    settings: { 'remote.origin.pushurl': OTHER },
+  },
   { meant: 'by the only remote', remotes: { another: SSH } },
   {
     meant: 'by a short form that git knows',
@@ -163,7 +169,19 @@ test.each<Case & { what: string; says: string }>([
     says: 'this folder has several remotes, and none comes first',
     remotes: { one: SSH, two: OTHER },
   },
-  { what: 'no remote', says: 'this folder has no remote', remotes: {} },
+  { what: 'no remote', says: 'git names no remote for this folder', remotes: {} },
+  {
+    what: 'a folder that git does not read',
+    says: 'git names no remote for this folder',
+    settings: { 'core.repositoryFormatVersion': '99' },
+  },
+  { what: 'an empty address', says: `${ORIGIN} ${UNREAD}`, remotes: { origin: '' } },
+  {
+    what: 'only an address to push to',
+    says: `${ORIGIN} ${UNREAD}`,
+    remotes: {},
+    settings: { 'remote.origin.pushurl': SSH },
+  },
 ])(
   'another repository, $what: both scripts refuse before they ask anything',
   ({ says, remotes = { origin: SSH }, settings, env }) => {
