@@ -632,21 +632,29 @@ describe('many doubles', () => {
     // They all have the same text, so it is read once
     const log = readEntry(spend(10), features)
     const logs = names.map((name) => [id(name), log] as const)
-    const timed = (pair: typeof pairOf) => {
+    const fastest = (pair: typeof pairOf) => {
       const doubles = names.slice(1).map((___, at) => {
         const [of, stays] = pair(at)
         return [`x ${at}`, double(names[of]!, names[stays]!, 11 + at)] as const
       })
       const readings = new Map([...read(BASE), ...logs, ...read(doubles)])
-      const start = performance.now()
-      const { removed } = merge(readings, BOOK, features)
-      expect(removed.out.size).toBe(20_000)
-      return performance.now() - start
+      // A busy computer can pause once. A slow search takes just as long each time
+      const times = Array.from({ length: 3 }, () => {
+        const start = performance.now()
+        const { removed } = merge(readings, BOOK, features)
+        const elapsed = performance.now() - start
+        expect(removed.out.size).toBe(20_000)
+        return elapsed
+      })
+      return Math.min(...times)
     }
     // As many doubles without a chain, all for the first one, show how fast this computer is
-    const plain = timed((at) => [at + 1, 0])
+    const plain = fastest((at) => [at + 1, 0])
+    const chain = fastest(pairOf)
+    // A slow lookup can hold up both books alike
+    expect(chain).toBeLessThan(2000)
     // About the same. Looking at much of the chain for each of them takes about 20 times as long, or far longer
-    expect(timed(pairOf) / plain).toBeLessThan(8)
+    expect(chain / plain).toBeLessThan(8)
   })
 })
 

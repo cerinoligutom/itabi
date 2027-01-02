@@ -50,11 +50,12 @@ const noting = (store: Store) => {
   const savings: Saving[] = []
   const read: Store['read'] = async () => {
     const all = await store.read()
-    reads.push(all)
+    // Keep a copy in case the save changes a row before comparing it
+    reads.push(structuredClone(all))
     return all
   }
   const save: Store['save'] = async (saving) => {
-    savings.push(saving)
+    savings.push(structuredClone(saving))
     return store.save(saving)
   }
   return { reads, savings, store: { read, save } }
@@ -296,9 +297,11 @@ describe('made-up histories', () => {
           const { store, reads, savings } = await open([])
           const all = asArrivals(texts)
           for (const [at, one] of all.entries()) {
-            await saveEntries(store, book, [one])
-            // What it read before it saved, which is what the save before it left
-            const before = reads.at(-1)!.tables
+            await saveEntries(store, book, [{ ...one }])
+            // What it read before it saved, while a missing row has not yet been put right
+            const snapshot = reads.at(-1)!
+            expect(textOf(snapshot)).toBe(textOf({ saves: at, ...wanted(all.slice(0, at)) }))
+            const before = snapshot.tables
             const { entries, put, drop } = savings.at(-1)!
             expect([savings.length, entries]).toEqual([at + 1, [one]])
             const isThere = ({ table, key }: Saving['drop'][number]) =>
