@@ -2,26 +2,18 @@ import s from 'libsodium-wrappers-sumo'
 
 import { readEntry, writeEntry, type Random } from '../../core/index.ts'
 import { canonical } from '../../core/json.ts'
+import {
+  attempt,
+  fields,
+  fingerprint,
+  hex,
+  id,
+  number,
+  ready,
+  requireValid,
+} from './fingerprint.ts'
 import type { Current, Encryption, Keys, Label, Password, Ring, Seen, Settings } from './index.ts'
 
-function requireValid(ok: boolean) {
-  if (!ok) throw Error('encryption failed')
-}
-
-// No details from the library, a parser or the caller cross this boundary.
-function attempt<T>(run: () => T): T {
-  try {
-    return run()
-  } catch {
-    throw Error('encryption failed')
-  }
-}
-
-function hex(value: string, length = 64) {
-  requireValid(typeof value === 'string' && value.length === length && /^[a-f0-9]+$/.test(value))
-  return value
-}
-const id = (v: string) => hex(v, 32)
 const key = (v: string) => s.from_hex(hex(v))
 const pair = (seed: string) => s.crypto_sign_seed_keypair(key(seed))
 const decode = (b: Uint8Array) =>
@@ -37,12 +29,6 @@ function join(...parts: Uint8Array[]) {
 }
 const hash = (input: string | Uint8Array) => s.crypto_generichash(32, input, null)
 
-function number(n: number, min = 1) {
-  requireValid(Number.isSafeInteger(n) && n >= min && !Object.is(n, -0))
-  return n
-}
-const fields = (l: Label) =>
-  [id(l.book), id(l.id), id(l.device), id(l.series), number(l.number)].join(' ')
 const label = (l: Label) => `${fields(l)} ${id(l.key)}`
 const note = (l: Label, n: Seen) =>
   `itabi seen 1 ${label(l)} ${id(n.sender)} ${number(n.place, 0)} ${hex(n.print)}`
@@ -158,11 +144,7 @@ function lockLine(current: Current, l: Label) {
 }
 
 async function encryption(random: Random): Promise<Encryption> {
-  try {
-    await s.ready
-  } catch {
-    throw Error('encryption failed')
-  }
+  await ready()
   const fresh = (length: number) => {
     const b = random(length)
     requireValid(b instanceof Uint8Array && b.length === length)
@@ -291,8 +273,7 @@ async function encryption(random: Random): Promise<Encryption> {
             }),
         }
       }),
-    fingerprint: (before, l) =>
-      attempt(() => s.to_hex(hash(`itabi list 1 ${hex(before)} ${fields(l)}`))),
+    fingerprint,
     signNote: (l, n, seed) =>
       attempt(() => s.crypto_sign_detached(note(l, n), pair(seed).privateKey, 'hex')),
     checkNote: (l, n, sig, pub) =>

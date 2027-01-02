@@ -30,7 +30,11 @@ describe('code that is fine goes through', () => {
   test.each(Object.entries(CHECKS).filter(([name]) => name !== 'types'))(
     '%s',
     (_, [command, args]) => {
-      expect(trial().run(command, [...args])).toMatchObject({ taken: true })
+      // The server may take the fingerprint
+      const fine = "export { fingerprint } from '../parts/encryption/fingerprint.ts'\n"
+      expect(trial({ 'packages/server/a.ts': fine }).run(command, [...args])).toMatchObject({
+        taken: true,
+      })
     },
   )
 })
@@ -121,11 +125,144 @@ describe('code that breaks a rule is refused', () => {
       'one-door-to-services',
       { 'packages/server/a.ts': "export { posthog } from './services/posthog.ts'\n" },
     ],
+    [
+      'the server takes the code that unlocks entries',
+      'boundaries',
+      'server-cannot-unlock',
+      { 'packages/server/a.ts': "export { forWeb } from '../parts/encryption/index.ts'\n" },
+    ],
+    [
+      'the same, only once it runs',
+      'boundaries',
+      'server-cannot-unlock',
+      { 'packages/server/a.ts': "export const a = () => import('../parts/encryption/index.ts')\n" },
+    ],
+    [
+      'the same, by way of another part',
+      'boundaries',
+      'server-cannot-unlock',
+      {
+        'packages/parts/sync/a.ts': "export { forWeb } from '../encryption/index.ts'\n",
+        'packages/server/a.ts': "export { forWeb } from '../parts/sync/a.ts'\n",
+      },
+    ],
+    [
+      'the same, by way of a second file with the name of the one that is allowed',
+      'boundaries',
+      'server-cannot-unlock',
+      {
+        'packages/parts/encryption/a/fingerprint.ts': "export { forWeb } from '../index.ts'\n",
+        'packages/server/a.ts': "export { forWeb } from '../parts/encryption/a/fingerprint.ts'\n",
+      },
+    ],
+    [
+      'the server takes the library that unlocks',
+      'boundaries',
+      'one-door-to-locks',
+      { 'packages/server/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n" },
+    ],
+    [
+      'the same, by way of another part that takes it',
+      'boundaries',
+      'one-door-to-locks',
+      {
+        'packages/parts/sync/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from '../parts/sync/a.ts'\n",
+      },
+    ],
+    [
+      'the same, by way of a hidden folder',
+      'boundaries',
+      'one-door-to-locks',
+      {
+        '.hidden/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from '../../.hidden/a.ts'\n",
+      },
+    ],
+    [
+      'the same, by way of a test, which may take it',
+      'boundaries',
+      'no-tests-in-code',
+      {
+        'packages/server/a.test.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from './a.test.ts'\n",
+      },
+    ],
   ])('%s', (_, check, says, files) => {
     const [command, args] = CHECKS[check]
     const result = trial(files).run(command, [...args])
     expect(result.taken).toBe(false)
     expect(result.says).toContain(says)
+  })
+})
+
+describe('an ordinary name does not get past a rule', () => {
+  const LIBRARY = "export { default } from 'libsodium-wrappers-sumo'\n"
+  // One lab for all. Each file has to be refused by its own rule
+  const names: [string, string, string, Record<string, string>?][] = [
+    [
+      'one-door-to-locks',
+      '.build/node_modules.ts',
+      LIBRARY,
+      { 'packages/server/b.ts': "export { default } from '../../.build/node_modules.ts'\n" },
+    ],
+    [
+      'no-tests-in-code',
+      '.build/a/node_modules.ts',
+      "export { default } from '../../packages/server/c.test.ts'\n",
+      {
+        'packages/server/c.ts': "export { default } from '../../.build/a/node_modules.ts'\n",
+        'packages/server/c.test.ts': LIBRARY,
+      },
+    ],
+    ['one-door-to-locks', 'packages/server/old_node_modules/a.ts', LIBRARY],
+    ['one-door-to-locks', 'packages/server/d.ts', "export { default } from 'sodium-native'\n"],
+    [
+      'server-cannot-unlock',
+      'apps/web/server/a.ts',
+      "export { forWeb } from '../../../packages/parts/encryption/index.ts'\n",
+    ],
+    [
+      'features-stay-apart',
+      'packages/features/reports/b.ts',
+      "export { a } from '../budgets/inner/feature.ts'\n",
+      { 'packages/features/budgets/inner/feature.ts': 'export const a = 1\n' },
+    ],
+    [
+      'features-stay-apart',
+      'packages/features/shared.ts',
+      "export { rule } from './budgets/rules.ts'\n",
+    ],
+    [
+      'core-stands-alone',
+      'packages/core/a.ts',
+      "export { a } from '../../scripts/a.ts'\n",
+      { 'scripts/a.ts': 'export const a = 1\n' },
+    ],
+    [
+      'core-stands-alone',
+      'packages/core/b.ts',
+      "export { a } from '../../.build/a.ts'\n",
+      { '.build/a.ts': 'export const a = 1\n' },
+    ],
+    ...['@react-native/assets', '@vueuse/core', 'reka-ui'].map(
+      (name, at): (typeof names)[number] => [
+        'no-screens-in-core-and-features',
+        `packages/features/budgets/screen-${at}.ts`,
+        `export * from '${name}'\n`,
+      ],
+    ),
+    ['roles-are-ours', 'packages/server/e.ts', "export { admin } from 'better-auth/plugins'\n"],
+  ]
+
+  test('each is refused by the rule it breaks', () => {
+    const files = names.flatMap(([, path, text, more]) => [
+      [path, text],
+      ...Object.entries(more ?? {}),
+    ])
+    const [command, args] = CHECKS.boundaries
+    const { says } = trial(Object.fromEntries(files)).run(command, [...args])
+    for (const [rule, path] of names) expect.soft(says).toContain(`${rule}: ${path} →`)
   })
 })
 
@@ -177,6 +314,16 @@ describe('nothing in the packages escapes the check of types', () => {
           'packages/parts/encryption/index.ts',
           'utf8',
         ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
+      },
+    ],
+    [
+      'the file that the server may use hands on the library that unlocks',
+      ['packages/parts/encryption/fingerprint.test.ts('],
+      {
+        'packages/parts/encryption/fingerprint.ts': `${readFileSync(
+          'packages/parts/encryption/fingerprint.ts',
+          'utf8',
+        )}\nexport { default as helper } from 'libsodium-wrappers-sumo'\n`,
       },
     ],
     [

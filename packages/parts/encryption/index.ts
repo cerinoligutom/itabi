@@ -1,4 +1,5 @@
 import type { Entry, Kinds, Line, Reading } from '../../core/index.ts'
+import type { Label } from './fingerprint.ts'
 
 export type Settings = { memoryMiB: number; passes: number }
 export type Password = Settings & { salt: string }
@@ -15,13 +16,6 @@ export type Ring = {
 }
 /** Supplied from the trusted ring, independently of the incoming label. */
 export type Current = Named & { book: string; key: string }
-export type Label = Named & {
-  book: string
-  device: string
-  series: string
-  number: number
-  key: string
-}
 export type Seen = { sender: string; place: number; print: string }
 export type Locked = { form: 1; nonce: Uint8Array; locked: Uint8Array }
 
@@ -74,4 +68,5 @@ export interface Encryption {
   checkNote(label: Label, seen: Seen, signature: string, publicKey: string): void
 }
 
+export type { Label }
 export { forTests, forWeb } from './sodium.ts'

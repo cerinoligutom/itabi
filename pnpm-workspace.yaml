@@ -2,8 +2,10 @@ packages:
   - apps/*
   - packages/*
 
-# A package runs its own install script only if it is named here. Lefthook's is not needed, because "prepare" does the same
+# A package runs its own install script only if it is named here. Lefthook's is not needed, because "prepare" does the same.
+# Esbuild comes with drizzle-kit, and works without its own
 allowBuilds:
+  esbuild: false
   lefthook: false
 
 # A release has to be two weeks old before it can be added, so a bad one has time to be noticed. In minutes
