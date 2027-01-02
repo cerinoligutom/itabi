@@ -8,7 +8,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint apps packages scripts && eslint --no-error-on-unmatched-pattern \"apps/web/**/*.vue\"",
-    "types": "tsc -p packages && tsc -p scripts",
+    "types": "node scripts/types/check.ts",
     "boundaries": "depcruise apps packages",
     "copies": "jscpd apps packages scripts --baseline-from-ref origin/main --fail-on-new-clones",
     "test": "vitest run",

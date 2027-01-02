@@ -1,10 +1,5 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "lib": ["es2024"], "types": ["node"] },
-  "include": [
-    ".",
-    "../packages/core/**/*.test.ts",
-    "../packages/features/**/*.test.ts",
-    "../packages/roles/**/*.test.ts"
-  ]
+  "include": ["."]
 }

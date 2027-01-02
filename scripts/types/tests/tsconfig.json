@@ -1,0 +1,6 @@
+{
+  // Tests run in Node and may import code for a browser, so they see both. That code is also checked on its own
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "lib": ["es2024", "dom"], "types": ["node"] },
+  "include": ["../../../packages/**/*.test.ts"]
+}
