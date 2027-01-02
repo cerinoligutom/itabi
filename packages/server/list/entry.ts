@@ -54,10 +54,10 @@ export class Refused extends Error {
   }
 }
 
-/** Undefined if it is not in order. What goes wrong on the way, such as in a getter, can hold anything, so it stays in here */
-const take = (batch: readonly unknown[], at: number) => {
+/** Undefined if anything goes wrong on the way, such as in a getter. That error can hold anything, so it stays in here */
+const take = <T>(read: () => T) => {
   try {
-    return entry.safeParse(batch[at]).data
+    return read()
   } catch {
     return undefined
   }
@@ -65,10 +65,12 @@ const take = (batch: readonly unknown[], at: number) => {
 
 /** What is written later is what comes out of here, and nothing that the caller still holds */
 export const check = (book: string, batch: readonly unknown[]): Sent[] => {
-  if (!Array.isArray(batch) || batch.length < 1 || batch.length > PAGE) throw new Refused('batch')
+  // Once, because it could be another one the next time
+  const length = take(() => (Array.isArray(batch) ? batch.length : 0)) ?? 0
+  if (!(length >= 1 && length <= PAGE)) throw new Refused('batch')
   // By number, because “map” passes over a hole
-  return Array.from({ length: batch.length }, (_, at) => {
-    const data = take(batch, at)
+  return Array.from({ length }, (_, at) => {
+    const data = take(() => entry.safeParse(batch[at]).data)
     if (data?.label.book !== book) throw new Refused('label')
     if (data.locked.length > LARGEST) throw new Refused('large')
     return data

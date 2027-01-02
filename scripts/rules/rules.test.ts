@@ -196,6 +196,76 @@ describe('code that breaks a rule is refused', () => {
   })
 })
 
+describe('an ordinary name does not get past a rule', () => {
+  const LIBRARY = "export { default } from 'libsodium-wrappers-sumo'\n"
+  // One lab for all. Each file has to be refused by its own rule
+  const names: [string, string, string, Record<string, string>?][] = [
+    [
+      'one-door-to-locks',
+      '.build/node_modules.ts',
+      LIBRARY,
+      { 'packages/server/b.ts': "export { default } from '../../.build/node_modules.ts'\n" },
+    ],
+    [
+      'no-tests-in-code',
+      '.build/a/node_modules.ts',
+      "export { default } from '../../packages/server/c.test.ts'\n",
+      {
+        'packages/server/c.ts': "export { default } from '../../.build/a/node_modules.ts'\n",
+        'packages/server/c.test.ts': LIBRARY,
+      },
+    ],
+    ['one-door-to-locks', 'packages/server/old_node_modules/a.ts', LIBRARY],
+    ['one-door-to-locks', 'packages/server/d.ts', "export { default } from 'sodium-native'\n"],
+    [
+      'server-cannot-unlock',
+      'apps/web/server/a.ts',
+      "export { forWeb } from '../../../packages/parts/encryption/index.ts'\n",
+    ],
+    [
+      'features-stay-apart',
+      'packages/features/reports/b.ts',
+      "export { a } from '../budgets/inner/feature.ts'\n",
+      { 'packages/features/budgets/inner/feature.ts': 'export const a = 1\n' },
+    ],
+    [
+      'features-stay-apart',
+      'packages/features/shared.ts',
+      "export { rule } from './budgets/rules.ts'\n",
+    ],
+    [
+      'core-stands-alone',
+      'packages/core/a.ts',
+      "export { a } from '../../scripts/a.ts'\n",
+      { 'scripts/a.ts': 'export const a = 1\n' },
+    ],
+    [
+      'core-stands-alone',
+      'packages/core/b.ts',
+      "export { a } from '../../.build/a.ts'\n",
+      { '.build/a.ts': 'export const a = 1\n' },
+    ],
+    ...['@react-native/assets', '@vueuse/core', 'reka-ui'].map(
+      (name, at): (typeof names)[number] => [
+        'no-screens-in-core-and-features',
+        `packages/features/budgets/screen-${at}.ts`,
+        `export * from '${name}'\n`,
+      ],
+    ),
+    ['roles-are-ours', 'packages/server/e.ts', "export { admin } from 'better-auth/plugins'\n"],
+  ]
+
+  test('each is refused by the rule it breaks', () => {
+    const files = names.flatMap(([, path, text, more]) => [
+      [path, text],
+      ...Object.entries(more ?? {}),
+    ])
+    const [command, args] = CHECKS.boundaries
+    const { says } = trial(Object.fromEntries(files)).run(command, [...args])
+    for (const [rule, path] of names) expect.soft(says).toContain(`${rule}: ${path} →`)
+  })
+})
+
 describe('nothing in the packages escapes the check of types', () => {
   const WRONG = "export const a: number = 'a'\n"
   const BROWSER = { lib: ['es2024', 'dom'] }

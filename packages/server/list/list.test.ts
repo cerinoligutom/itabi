@@ -253,10 +253,18 @@ describe('what is refused changes nothing', () => {
   const fail = () => {
     throw new Error('sentinel')
   }
+  /** A list that gives one length after the other, and then an error */
+  const lengths = (...given: number[]) =>
+    new Proxy(some(51, writer(book)) as unknown[], {
+      get: (held, part) =>
+        part === 'length' ? (given.length ? given.shift() : fail()) : Reflect.get(held, part),
+    })
   const cases: [string, string, unknown[]][] = [
     ['nothing at all', 'batch', []],
     ['more than 50', 'batch', some(51, writer(book))],
     ['no list', 'batch', null as unknown as unknown[]],
+    ['a list whose length is no number', 'batch', lengths(NaN)],
+    ['an error while reading the length', 'batch', lengths()],
     ['no entry', 'label', [undefined]],
     ['a hole', 'label', Array(1)],
     ['a hole behind a good one', 'label', Object.assign(Array(2), [good])],
@@ -309,6 +317,11 @@ describe('what is refused changes nothing', () => {
     expect(await server.pool.query('select from books where id = $1', [book])).toMatchObject({
       rowCount: 0,
     })
+  })
+
+  test('a list that gets longer after its length was read adds what it had then', async () => {
+    expect(await list.add(book, lengths(1, 51, 51))).toEqual([1])
+    expect(await all(book)).toHaveLength(1)
   })
 
   test('a number that the list has for another entry', async () => {
@@ -448,12 +461,15 @@ describe('the fingerprint', () => {
 })
 
 describe('eight writers and one reader', () => {
-  /** Reads on all the time while eight devices add 400 each, and gives how many it never saw */
+  /**
+   * Reads on all the time while eight devices add 400 each, and gives how many it never saw. Each writer adds ten at a time.
+   * If one of them or the reader fails, all the others stop and the test fails with that error
+   */
   const race = async (
     start: (
       pool: pg.Pool,
       passed: (place: number) => Promise<void>,
-    ) => Promise<(book: string, entry: Sent) => Promise<unknown>>,
+    ) => Promise<(book: string, ten: Sent[]) => Promise<void>>,
   ) => {
     const { pool, close } = await testDatabase()
     onTestFinished(close)
@@ -466,9 +482,11 @@ describe('eight writers and one reader', () => {
         deferrable initially deferred for each row execute function slow()`)
     let place = 0
     const reader = new EventEmitter()
+    const stop = new AbortController()
+    const { signal } = stop
     /** Until the reader is past that place. It never goes back */
     const passed = async (one: number) => {
-      while (place <= one) await once(reader, 'moved')
+      while (place <= one) await once(reader, 'moved', { signal })
     }
     const add = await start(pool, passed)
     const from = await openList(pool)
@@ -477,6 +495,7 @@ describe('eight writers and one reader', () => {
     let writing = true
     const read = async () => {
       for (;;) {
+        signal.throwIfAborted()
         const last = !writing
         const page = await from.after(book, place)
         for (const entry of page) {
@@ -489,56 +508,68 @@ describe('eight writers and one reader', () => {
     }
     const write = async () => {
       const next = writer(book)
-      for (let n = 0; n < 400; n++) await add(book, next())
+      for (let n = 0; n < 400; n += 10) {
+        signal.throwIfAborted()
+        await add(book, some(10, next))
+      }
     }
-    // Everyone is done before the database closes, also if one of them fails
-    const written = Promise.allSettled(Array.from({ length: 8 }, write))
-    const ran = await Promise.all([
-      written.finally(() => (writing = false)),
-      // If it fails, nobody waits for it any longer
-      Promise.allSettled([read().finally(() => ((place = Infinity), reader.emit('moved')))]),
-    ])
-    expect(ran.flat().filter(({ status }) => status === 'rejected')).toEqual([])
+    const failed = (error: unknown) => stop.abort(error)
+    const written = Promise.all(Array.from({ length: 8 }, () => write().catch(failed)))
+    // Everyone is done before the database closes
+    await Promise.all([written.then(() => (writing = false)), read().catch(failed)])
+    signal.throwIfAborted()
     return { missed: 3200 - seen.size, read: await all(book, from) }
   }
 
-  // About 4 seconds on a Mac, and GitHub needs up to six times as long
+  // Up to 10 seconds on a busy Mac, and GitHub can need six times as long
   test('the reader misses none of 3,200 entries, and the list has no gap', async () => {
     const { missed, read } = await race(async (pool) => {
       const own = await openList(pool)
-      return (book, entry) => own.add(book, [entry])
+      return async (book, ten) => {
+        for (const entry of ten) await own.add(book, [entry])
+      }
     })
     expect(missed).toBe(0)
     expect(read.map(({ place }) => place)).toEqual(Array.from({ length: 3200 }, (_, i) => i + 1))
     expect(new Set(read.map(({ label }) => label.id)).size).toBe(3200)
     expect(read.map(({ print }) => print)).toEqual(prints(read))
-  }, 60_000)
+  }, 180_000)
 
   // As long
   test('without the lock, the same reader misses every place that is filled after it has passed', async () => {
     const { missed } = await race(async (pool, passed) => {
       await pool.query('create sequence places')
-      return async (book, { label, note, ...rest }) => {
+      const put = async (entry: Sent, hold?: (place: number) => Promise<void>) => {
+        const { label, note, ...rest } = entry
         const client = await pool.connect()
         try {
           await drizzle(client).transaction(async (tx) => {
-            await tx.insert(tables.books).values({ id: book }).onConflictDoNothing()
+            await tx.insert(tables.books).values({ id: label.book }).onConflictDoNothing()
             const { rows } = await client.query("select nextval('places')::int as place")
             const { place } = rows[0]
             await tx.insert(tables.entries).values({ ...label, ...rest, note, place, print: '' })
-            // Time plays no part: 300 of them wait for the reader. The last 200 do not, so somebody always goes on
-            if (place % 10 === 0 && place <= 3000) await passed(place)
+            await hold?.(place)
           })
         } finally {
           client.release()
         }
       }
+      return async (_, ten) => {
+        for (const entry of ten.slice(0, 8)) await put(entry)
+        // The ninth is held back until the reader is past it. The tenth gets a later place and is there first, on a connection
+        // of its own. So each writer overtakes itself, and nothing depends on time or on another writer
+        await put(ten[8]!, async (place) => {
+          await put(ten[9]!)
+          await passed(place)
+        })
+      }
     })
-    expect(missed).toBeGreaterThanOrEqual(300)
-  }, 60_000)
+    // One in ten
+    expect(missed).toBeGreaterThanOrEqual(320)
+  }, 180_000)
 })
 
-test('the migrations are what drizzle-kit makes of the tables, to the letter', async () => {
+test('each statement of the migrations is what drizzle-kit makes of the tables, but for the space around it', async () => {
   const folder = 'packages/server/list/migrations'
   let before = generateDrizzleJson({})
   for (const { idx, tag } of journal.entries) {
