@@ -152,13 +152,17 @@ test('every variable of git goes, and no other', () => {
   // The first is one that git itself does not count among those of a repository
   const gone = ['GIT_TEMPLATE_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_AUTHOR_DATE', 'GIT_COMMON_DIR']
   const env = { PATH: clean.PATH, GITHUB_OUTPUT: 'stays', GIT: 'stays' }
-  const names = execFileSync(
+  const says = execFileSync(
     'node',
-    ['--import', resolve('scripts/git/by-folder.ts'), '-p', 'Object.keys(process.env).join()'],
+    [
+      '--import',
+      resolve('scripts/git/by-folder.ts'),
+      '-p',
+      'JSON.stringify(Object.keys(process.env))',
+    ],
     { encoding: 'utf8', env: { ...env, ...Object.fromEntries(gone.map((name) => [name, home])) } },
   )
-  expect(names.split(',').filter((name) => name.startsWith('GIT'))).toEqual([
-    'GITHUB_OUTPUT',
-    'GIT',
-  ])
+  const left = (JSON.parse(says) as string[]).filter((name) => name.startsWith('GIT'))
+  // Each system lists them in an order of its own
+  expect(left.sort()).toEqual(['GIT', 'GITHUB_OUTPUT'])
 })
