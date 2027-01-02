@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
-  globSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,8 +17,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
+import ts from 'typescript'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 
 import { nameFor } from '../worktree/database.ts'
@@ -180,21 +180,104 @@ test.each([
   180_000,
 )
 
+/** Whether the code names the module that starts programs: in an import, or as a text of its own, because import(),
+ * require and process.getBuiltinModule take it from anywhere. Comments, longer texts and types do not count */
+const starts = (node: ts.Node): boolean => {
+  if (ts.isLiteralTypeNode(node) || (ts.isExportDeclaration(node) && node.isTypeOnly)) return false
+  if (ts.isImportDeclaration(node) && node.importClause) {
+    const { isTypeOnly, name, namedBindings: names } = node.importClause
+    const each = names && ts.isNamedImports(names) && names.elements.length > 0
+    if (isTypeOnly || (!name && each && names.elements.every((one) => one.isTypeOnly))) return false
+  }
+  if (ts.isStringLiteralLike(node)) return /^(node:)?child_process$/.test(node.text)
+  return ts.forEachChild(node, starts) ?? false
+}
+
+/** The files that can start a program, and those of them without the import. Git lists the hidden ones as well */
+const starting = (folder: string) => {
+  const listed = git(
+    folder,
+    'ls-files',
+    '-zco',
+    '--exclude-standard',
+    'apps',
+    'packages',
+    'scripts',
+  )
+  const files = String(listed)
+    .split('\0')
+    .filter((path) => /\.[cm]?[jt]sx?$/i.test(path) && existsSync(join(folder, path)))
+    .map((path) => {
+      const text = readFileSync(join(folder, path), 'utf8')
+      return ts.createSourceFile(path, text, ts.ScriptTarget.Latest)
+    })
+    .filter(starts)
+  const has = ({ fileName, statements }: ts.SourceFile) =>
+    statements.some(
+      (one) =>
+        ts.isImportDeclaration(one) &&
+        !one.importClause &&
+        ts.isStringLiteral(one.moduleSpecifier) &&
+        one.moduleSpecifier.text.startsWith('.') &&
+        join(dirname(fileName), one.moduleSpecifier.text) === 'scripts/git/by-folder.ts',
+    )
+  const names = (found: ts.SourceFile[]) => found.map(({ fileName }) => fileName).sort()
+  return { all: names(files), without: names(files.filter((file) => !has(file))) }
+}
+
 // What a file imports runs before its own code. So where each file that can start a program has this import, the
 // variables are gone before any of them does, in whatever order the files import each other
-test('no test, and no helper of one, starts another program without by-folder.ts', () => {
-  const files = globSync([
-    '{apps,packages,scripts}/**/*.test.ts',
-    '{apps,packages}/**/{testing,tests}/**/*.ts',
-    'scripts/**/*.ts',
-  ]).filter((path) => !/(^|\/)node_modules\//.test(path))
-  const starting = files.filter((path) => readFileSync(path, 'utf8').includes('child_process'))
-  expect(starting).toContain('scripts/guarded/check.test.ts')
-  const without = starting.filter(
-    (path) =>
-      !/^import '(\.\.\/)+(scripts\/)?git\/by-folder\.ts'$/m.test(readFileSync(path, 'utf8')),
-  )
+test('no file that can start a program lacks the import of by-folder.ts', () => {
+  const { all, without } = starting('.')
+  expect(all).toContain('scripts/guarded/check.test.ts')
   expect(without).toEqual([])
+})
+
+test('the import is asked for where it is missing, and only there', () => {
+  const ours = "import '../git/by-folder.ts'\n"
+  const start = "import { spawn } from 'node:child_process'\nspawn('git')\n"
+  const refused = {
+    // A hidden test, and a test that only writes the import into a sample: both are from the review of #111
+    'scripts/guarded/.probe.test.ts': FORGETFUL,
+    'scripts/guarded/probe.test.ts': `${FORGETFUL}\nexport const sample = \`\n${ours}\`\n`,
+    'scripts/.hidden/probe.ts': start,
+    'apps/web/probe.spec.tsx': start,
+    'packages/core/probe.test.mts': start,
+    'packages/server/helper.js': start,
+    'scripts/a/commented.ts': `// ${ours}/*\n${ours}*/\n${start}`,
+    'scripts/a/elsewhere.ts': `import './git/by-folder.ts'\n${start}`,
+    'scripts/a/late.ts': `await import('../git/by-folder.ts')\n${start}`,
+    'scripts/a/type.ts': `import type {} from '../git/by-folder.ts'\n${start}`,
+    'scripts/a/mixed.ts': "import { type ChildProcess, spawn } from 'child_process'\n",
+    'scripts/a/passed-on.ts': "export { spawn } from 'node:child_process'\n",
+    'scripts/a/import.ts': "await import('node:child_process')\n",
+    'scripts/a/require.cjs': "require('child_process')\n",
+    'scripts/a/made-require.ts':
+      "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nload('child_process')\n",
+    'scripts/a/extended.cjs': "class A extends require('child_process').ChildProcess {}\n",
+    'scripts/a/built-in.ts': "process.getBuiltinModule('node:child_process')\n",
+    'scripts/a/named.ts': "const name = 'node:child_process'\nawait import(name)\n",
+  }
+  const fine = {
+    'scripts/a/first.ts': ours + start,
+    'scripts/a/last.ts': `// A comment\n/* and one more */\n${start}${ours}`,
+    'packages/core/deep/far.test.ts': `import '../../../scripts/git/by-folder.ts'\n${start}`,
+  }
+  const cannotStart = {
+    'scripts/a/only-type.ts':
+      "import type { ChildProcess } from 'node:child_process'\nimport { type Serializable } from 'child_process'\nexport type { ChildProcess, Serializable }\nexport type A = typeof import('node:child_process')\n",
+    'scripts/a/only-text.ts':
+      "// import 'node:child_process'\nexport const text = `\nimport { spawn } from 'node:child_process'\n`\n",
+  }
+  const folder = join(home, 'examples')
+  for (const [path, text] of Object.entries({ ...refused, ...fine, ...cannotStart })) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true })
+    writeFileSync(join(folder, path), text)
+  }
+  git(folder, 'init', '-q')
+  const { all, without } = starting(folder)
+  expect(without).toEqual(Object.keys(refused).sort())
+  expect(all).toEqual(Object.keys({ ...refused, ...fine }).sort())
 })
 
 test('the check of types looks at the files of its own folder', () => {
