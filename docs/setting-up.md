@@ -25,7 +25,7 @@ node scripts/github/apply.ts --go    # does it
 node scripts/github/compare.ts       # names what differs between the rules on GitHub and the script, changes nothing
 ```
 
-Both scripts say which repository they are for, and refuse before they ask GitHub anything if the folder, `GH_REPO` or `GH_HOST` names another one.
+Both scripts are only for `cerinoligutom/itabi`. They say so, or refuse before they ask GitHub anything. `GH_HOST` comes first: if it is set, it has to be `github.com`. Then comes `GH_REPO`, which wins over the folder: if it names this repository, the scripts work on it from any folder, also from a clone of another one. Without `GH_REPO`, the remote of the folder decides: `upstream`, then `github`, then `origin`.
 
 The last one looks at the rules for `main` and at “Workflows come from main”, not at the other settings. GitHub sometimes adds a setting of its own. Give it a value in `scripts/github/rules.ts`, in a pull request, and run the script again once that is merged.
 

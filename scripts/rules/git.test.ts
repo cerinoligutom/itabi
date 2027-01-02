@@ -303,6 +303,51 @@ test('pnpm install does nothing in a linked worktree', () => {
   }
 })
 
+test('the made-up clone for the GitHub scripts stays apart, even if by-folder.ts does nothing', () => {
+  const { main, variables, state } = madeUp('github')
+  const folder = join(home, 'without')
+  for (const path of ['scripts/git', 'scripts/github'])
+    cpSync(path, join(folder, path), { recursive: true })
+  writeFileSync(join(folder, 'scripts/git/by-folder.ts'), '')
+  // A person's own template folder would bring its files along
+  const person = join(home, 'person, github')
+  mkdirSync(join(person, 'template'), { recursive: true })
+  writeFileSync(join(person, 'template/brought'), '')
+  const settings = `[init]\n  templateDir = "${join(person, 'template')}"\n`
+  writeFileSync(join(person, '.gitconfig'), settings)
+  const script = `import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { standIn } from './scripts/github/stand-in.ts'
+const github = standIn({ upstream: 'example.invalid/test/book' }, { 'a.b': 'c' })
+const other = join(github.other('other', { origin: 'example.invalid/test/other' }), '.git')
+const own = join(dirname(dirname(other)), 'book/.git')
+console.log(JSON.stringify([own, other].map((path) => [
+  readFileSync(join(path, 'config'), 'utf8').match(/example.invalid.*/g),
+  readdirSync(path).includes('brought'),
+])))
+github.close()
+`
+  writeFileSync(join(folder, 'set-up.ts'), script)
+  const before = state()
+  for (const astray of [
+    variables,
+    { GIT_DIR: join(main, '.git') },
+    { GIT_CONFIG: join(main, '.git/config') },
+  ]) {
+    const { status, stdout, stderr } = spawnSync('node', ['set-up.ts'], {
+      cwd: folder,
+      encoding: 'utf8',
+      env: { ...clean, HOME: person, ...astray },
+    })
+    expect.soft(state()).toEqual(before)
+    expect({ status, stderr }).toEqual({ status: 0, stderr: '' })
+    expect(JSON.parse(stdout)).toEqual([
+      [['example.invalid/test/book'], false],
+      [['example.invalid/test/other'], false],
+    ])
+  }
+})
+
 /** Whether the code names the module that starts programs: in an import, or as a text of its own, because import(),
  * require and process.getBuiltinModule take it from anywhere. Comments, longer texts and types do not count */
 const starts = (node: ts.Node): boolean => {

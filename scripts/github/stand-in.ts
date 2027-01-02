@@ -1,5 +1,6 @@
 // A made-up clone and a made-up gh for the tests of apply.ts and compare.ts. This gh notes what it is asked and sends
-// nothing, and the scripts run in the made-up folder. So no test reaches GitHub, whatever the scripts do
+// nothing, and the scripts run in the made-up folder. So no test reaches GitHub, whatever the scripts do. What is set
+// up here takes away the variables of git by itself, so it stays in that folder even if by-folder.ts is wrong
 import '../git/by-folder.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -26,34 +27,46 @@ if (answer === undefined) process.exit(1)
 console.log(typeof answer === 'string' ? answer : JSON.stringify(answer))
 `
 
-/** A folder with a repository that has these remotes, by name */
-export const standIn = (remotes: Record<string, string>) => {
+/** One address or several, by the name of the remote */
+type Remotes = Record<string, string | string[]>
+
+/** A folder with a repository that has these remotes, and other settings of git if need be */
+export const standIn = (remotes: Remotes, settings: Record<string, string> = {}) => {
   const home = mkdtempSync(join(tmpdir(), 'itabi-github-'))
   const book = join(home, 'book')
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd })
-  const make = (folder: string, all: Record<string, string>) => {
+  // Nobody's login and nobody's settings go along either
+  const own = Object.entries(process.env).filter(
+    ([name]) => !/^(GIT_|GH_|GITHUB_|XDG_CONFIG_HOME$)/.test(name),
+  )
+  const nobody = join(home, 'nobody')
+  mkdirSync(nobody)
+  const env = {
+    ...Object.fromEntries(own),
+    GH_CONFIG_DIR: nobody,
+    HOME: nobody,
+    PATH: `${join(home, 'bin')}:${process.env.PATH}`,
+  }
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' } })
+  const make = (folder: string, all: Remotes) => {
     mkdirSync(folder)
     git(folder, 'init', '-q')
-    for (const [name, address] of Object.entries(all)) git(folder, 'remote', 'add', name, address)
+    for (const [name, addresses] of Object.entries(all))
+      for (const address of [addresses].flat())
+        git(folder, 'config', '--add', `remote.${name}.url`, address)
     return folder
   }
   make(book, remotes)
+  for (const [name, value] of Object.entries(settings)) git(book, 'config', name, value)
   for (const folder of ['scripts/git', 'scripts/github'])
     cpSync(resolve(import.meta.dirname, '../..', folder), join(book, folder), { recursive: true })
   mkdirSync(join(home, 'bin'))
   writeFileSync(join(home, 'bin/gh'), GH, { mode: 0o755 })
 
   const noted = join(home, 'bin/calls')
-  // Nobody's login goes along either
-  const own = Object.entries(process.env).filter(([name]) => !/^(GH|GITHUB)_/.test(name))
-  const env = {
-    ...Object.fromEntries(own),
-    GH_CONFIG_DIR: join(home, 'nobody'),
-    PATH: `${join(home, 'bin')}:${process.env.PATH}`,
-  }
   return {
     /** Another repository beside it */
-    other: (name: string, all: Record<string, string>) => make(join(home, name), all),
+    other: (name: string, all: Remotes) => make(join(home, name), all),
     answer: (answers: object) => writeFileSync(join(home, 'bin/answers'), JSON.stringify(answers)),
     /** Runs a script without any argument, so apply.ts only shows its steps */
     run: (script: 'apply' | 'compare', variables: Record<string, string> = {}) => {
