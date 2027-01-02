@@ -26,6 +26,10 @@ const rowsAs = (change: (text: string) => string) =>
     put: saving.put.map((one) => ({ ...one, row: JSON.parse(change(JSON.stringify(one.row))) })),
   }))
 
+/** The same JSON without the parts that hold this */
+const without = (text: string, held: unknown): string =>
+  JSON.stringify(JSON.parse(text, (_, one) => (one === held ? undefined : one)))
+
 /** Two saves that overlap. The fault says what becomes of each, and who hears that it was saved */
 const overlapping =
   (fault: (store: Store, one: Saving, other: Saving) => Promise<[boolean, boolean]>): Fault =>
@@ -56,6 +60,23 @@ const FAULTS: Record<string, Fault> = {
     ...one,
     device: lead!.device,
   })),
+  'loses an entry that comes alone': asked((saving) =>
+    saving.entries.length === 1 ? { ...saving, entries: [] } : saving,
+  ),
+  'cuts a text at 255 characters': textsAs((one) => ({ ...one, text: one.text.slice(0, 255) })),
+  'cuts a text at 65,535 characters': textsAs((one) => ({
+    ...one,
+    text: one.text.slice(0, 65_535),
+  })),
+  'trims a text in what it was given': asked((saving) => {
+    for (const one of saving.entries) Object.assign(one, { text: one.text.trim() })
+    return saving
+  }),
+  'loses a part that is false': rowsAs((text) => without(text, false)),
+  'loses a part that is 0': rowsAs((text) => without(text, 0)),
+  'skips a row that is put alone': asked((saving) =>
+    saving.put.length === 1 ? { ...saving, put: [] } : saving,
+  ),
   'loses entries that come without a row to put': asked((saving) =>
     saving.put.length ? saving : { ...saving, entries: [] },
   ),

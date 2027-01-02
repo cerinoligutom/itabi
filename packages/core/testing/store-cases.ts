@@ -2,7 +2,7 @@ import type { DeviceId, EntryId } from '../id.ts'
 import { isRecord } from '../json.ts'
 import type { Arrival, Saving, Store, Stored } from '../save.ts'
 import type { Row } from '../tables.ts'
-import { madeUpId } from './made-up.ts'
+import { madeUpId, madeUpText } from './made-up.ts'
 
 /** For tests. A store that can be closed and opened again. Each case gets a new one, which is empty */
 export type Bench = {
@@ -86,11 +86,16 @@ const second = saving(1, {
 const onlyEntries = saving(1, { entries: [entry('D', '{"a":', 'tablet'), entry('E')] })
 const onlyRows = saving(1, { put: second.put, drop: second.drop })
 const onlyDrop = saving(1, { drop: second.drop })
+const oneRow = saving(1, { put: [put('moves', 'one', { amount: large })] })
+
+/** The store gets a copy. If it changes that, what a case compares with stays as it was */
+const save = (store: Store, one: Saving): Promise<boolean> =>
+  store.save(JSON.parse(JSON.stringify(one)) as Saving)
 
 const begin = async (make: Make) => {
   const bench = await make()
   const store = await bench.open()
-  same(await store.save(first), true)
+  same(await save(store, first), true)
   return { bench, store }
 }
 const reopened = async (bench: Bench) => textOf(await (await bench.open()).read())
@@ -116,7 +121,8 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
       '01',
     ]
     const list = [0.1, -9_007_199_254_740_991, 1e300, 5e-324, true, null, [], {}, [[...odd]]]
-    const row: Row = { list, ...JSON.parse('{"__proto__":{"b":1,"a":2},"10":"1"}') }
+    const empty = { isIn: false, minor: 0, name: '', none: null }
+    const row: Row = { list, empty, ...JSON.parse('{"__proto__":{"b":1,"a":2},"10":"1"}') }
     const all = saving(0, {
       entries: odd.map((text, at) => entry(`odd ${at}`, text)),
       // Some of these keys look alike, or would be equal as numbers or without their case
@@ -124,9 +130,26 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
     })
     const bench = await make()
     const store = await bench.open()
-    same(await store.save(all), true)
+    same(await save(store, all), true)
     same(textOf(await store.read()), sumOf(all))
     same(await reopened(bench), sumOf(all))
+  },
+
+  'keeps an entry that comes alone with its rows, however long its text is': async (make) => {
+    // The longest name and note that a purchase can have
+    const words = { name: '₱'.repeat(200), note: '🍰'.repeat(1000) }
+    const typed = { account: madeUpId('cash'), amount: large, day: '2027-01-11', ...words }
+    const purchase = madeUpText('expense', typed, 0)
+    // The most bytes that an entry can have, and more, because what cannot be right is kept as well
+    for (const text of [purchase, 'a'.repeat(65_536), 'ñ'.repeat(100_000)]) {
+      const alone = saving(1, {
+        entries: [entry('D', text, 'tablet')],
+        put: [put('moves', 'one', { amount: large }), put('moves', 'new', { amount: cash })],
+      })
+      const { bench, store } = await begin(make)
+      same(await save(store, alone), true)
+      same(await reopened(bench), sumOf(first, alone))
+    }
   },
 
   'keeps thousands that come in one save': async (make) => {
@@ -136,7 +159,7 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
     const less = saving(1, { drop: names.slice(1).map((key) => ({ table: 'moves', key })) })
     const bench = await make()
     for (const some of [[all], [all, less]]) {
-      same(await (await bench.open()).save(some.at(-1)!), true)
+      same(await save(await bench.open(), some.at(-1)!), true)
       same(await reopened(bench), sumOf(...some))
     }
   },
@@ -144,14 +167,14 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
   'changes what a save says and nothing else, also if that is only entries or only rows': async (
     make,
   ) => {
-    for (const next of [second, onlyEntries, onlyRows, onlyDrop]) {
+    for (const next of [second, onlyEntries, onlyRows, onlyDrop, oneRow]) {
       const { bench, store } = await begin(make)
-      same(await store.save(next), true)
+      same(await save(store, next), true)
       same(textOf(await store.read()), sumOf(first, next))
       same(await reopened(bench), sumOf(first, next))
       // And a row that was dropped can come back
       const back = saving(2, { put: first.put })
-      same(await (await bench.open()).save(back), true)
+      same(await save(await bench.open(), back), true)
       same(await reopened(bench), sumOf(first, next, back))
     }
   },
@@ -162,11 +185,11 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
     const { bench, store } = await begin(make)
     const other = saving(0, { entries: [entry('F')], put: second.put, drop: second.drop })
     // The first of these is tried again, and its IDs are there already. That is no error
-    for (const old of [first, other, { ...other, after: 2 }]) same(await store.save(old), false)
+    for (const old of [first, other, { ...other, after: 2 }]) same(await save(store, old), false)
     same(await reopened(bench), sumOf(first))
     const again = await bench.open()
-    same(await again.save(second), true)
-    for (const old of [second, first, onlyRows]) same(await again.save(old), false)
+    same(await save(again, second), true)
+    for (const old of [second, first, onlyRows]) same(await save(again, old), false)
     same(await reopened(bench), sumOf(first, second))
   },
 
@@ -186,7 +209,7 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
       const { bench, store } = await begin(make)
       // What is read meanwhile is as one save left it, and not in between
       const early = store.read()
-      const saves = pair.map((one) => store.save(one))
+      const saves = pair.map((one) => save(store, one))
       const late = store.read()
       const said = await Promise.all(saves)
       same(said.filter(Boolean).length, 1)
@@ -202,7 +225,7 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
   'refuses an entry whose ID is there already, and saves nothing else with it': async (make) => {
     for (const again of [entry('A'), entry('A', 'another')]) {
       const { bench, store } = await begin(make)
-      same(await fails(store.save({ ...second, entries: [entry('D'), again] })), true)
+      same(await fails(save(store, { ...second, entries: [entry('D'), again] })), true)
       same(await reopened(bench), sumOf(first))
     }
   },
@@ -213,14 +236,14 @@ export const STORE_CASES: Readonly<Record<string, (make: Make) => Promise<void>>
       for (let writes = 0, isClosed = true; isClosed; writes++) {
         const { bench, store } = await begin(make)
         bench.closeAfter(writes)
-        isClosed = await fails(store.save(next))
+        isClosed = await fails(save(store, next))
         // Before the first write, and so at least once, there is nothing of it
         if (writes === 0) same(isClosed, true)
         const found = await reopened(bench)
         if (writes === 0 || found !== after) same(found, before)
         if (!isClosed) same(found, after)
         // It goes on from there
-        if (found === before) same(await (await bench.open()).save(next), true)
+        if (found === before) same(await save(await bench.open(), next), true)
         same(await reopened(bench), after)
       }
     }

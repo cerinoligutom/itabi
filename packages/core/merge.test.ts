@@ -540,7 +540,7 @@ describe('many doubles', () => {
   const held = new Set([id('held')])
 
   test('are taken out for one that stays as the slow way finds it, whatever they name', async () => {
-    const names = ['A', 'B', 'C', 'D', 'E', 'F']
+    const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
     const all = [
       ...names,
       ...names,
@@ -552,14 +552,14 @@ describe('many doubles', () => {
     ]
     // Without a bias, because small numbers would all pick the same few
     const step = fc.record({
-      what: fc.constantFrom(...Array<'double'>(7).fill('double'), 'putback', 'remove', 'undo'),
+      what: fc.constantFrom(...Array<'double'>(12).fill('double'), 'putback', 'remove', 'undo'),
       of: fc.noBias(fc.constantFrom(...all)),
       stays: fc.noBias(fc.constantFrom(...all)),
       any: fc.noBias(fc.nat(999)),
     })
     const seen = { out: 0, back: 0, elsewhere: 0, odd: 0 }
     await fc.assert(
-      fc.property(fc.array(step, { minLength: 15, maxLength: 40 }), (steps) => {
+      fc.property(fc.array(step, { minLength: 25, maxLength: 45 }), (steps) => {
         const texts: [string, string][] = names.map((name) => [name, spend(10)])
         const putbacks: [name: string, of: string][] = []
         steps.forEach(({ what, of, stays, any }, n) => {
@@ -585,7 +585,7 @@ describe('many doubles', () => {
       }),
       { numRuns: 1000 },
     )
-    expect(Math.min(...Object.values(seen))).toBeGreaterThan(15)
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(25)
   })
 
   test.each(['never', 'wrong', 'text', 'newer', 'missing', 'held'])(
