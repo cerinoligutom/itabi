@@ -41,6 +41,7 @@ type Case = {
 test.each<Case & { meant: string }>([
   { meant: 'by ssh', remotes: { origin: SSH } },
   { meant: 'by https', remotes: { origin: 'https://github.com/cerinoligutom/itabi' } },
+  { meant: 'in capitals', remotes: { origin: 'git@github.com:Cerinoligutom/Itabi.git' } },
   { meant: 'above a fork', remotes: { origin: OTHER, upstream: SSH } },
   { meant: 'above a fork, in capitals', remotes: { origin: OTHER, Upstream: SSH } },
   { meant: 'beside another', remotes: { another: OTHER, origin: SSH } },
