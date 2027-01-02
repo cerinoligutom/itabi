@@ -49,6 +49,25 @@ module.exports = {
       to: { path: 'better-auth/.*plugins/(admin|organization|access)' },
     },
     {
+      name: 'server-cannot-unlock',
+      comment: 'The server cannot read an entry. Of the encryption it gets the fingerprint only',
+      severity: 'error',
+      from: { path: '^packages/server/', pathNot: TESTS },
+      to: {
+        path: '^packages/parts/encryption/',
+        pathNot: '^packages/parts/encryption/fingerprint\\.ts$',
+        reachable: true,
+      },
+    },
+    {
+      name: 'one-door-to-locks',
+      comment:
+        'Only the encryption part uses the library that unlocks, so the server cannot get to it by a detour',
+      severity: 'error',
+      from: { pathNot: ['^packages/parts/encryption/', TESTS] },
+      to: { path: 'libsodium' },
+    },
+    {
       name: 'one-door-to-services',
       comment: 'Outside services are reached through packages/server/services/index.ts',
       severity: 'error',

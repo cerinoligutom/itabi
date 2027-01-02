@@ -30,7 +30,11 @@ describe('code that is fine goes through', () => {
   test.each(Object.entries(CHECKS).filter(([name]) => name !== 'types'))(
     '%s',
     (_, [command, args]) => {
-      expect(trial().run(command, [...args])).toMatchObject({ taken: true })
+      // The server may take the fingerprint
+      const fine = "export { fingerprint } from '../parts/encryption/fingerprint.ts'\n"
+      expect(trial({ 'packages/server/a.ts': fine }).run(command, [...args])).toMatchObject({
+        taken: true,
+      })
     },
   )
 })
@@ -120,6 +124,51 @@ describe('code that breaks a rule is refused', () => {
       'boundaries',
       'one-door-to-services',
       { 'packages/server/a.ts': "export { posthog } from './services/posthog.ts'\n" },
+    ],
+    [
+      'the server takes the code that unlocks entries',
+      'boundaries',
+      'server-cannot-unlock',
+      { 'packages/server/a.ts': "export { forWeb } from '../parts/encryption/index.ts'\n" },
+    ],
+    [
+      'the same, only once it runs',
+      'boundaries',
+      'server-cannot-unlock',
+      { 'packages/server/a.ts': "export const a = () => import('../parts/encryption/index.ts')\n" },
+    ],
+    [
+      'the same, by way of another part',
+      'boundaries',
+      'server-cannot-unlock',
+      {
+        'packages/parts/sync/a.ts': "export { forWeb } from '../encryption/index.ts'\n",
+        'packages/server/a.ts': "export { forWeb } from '../parts/sync/a.ts'\n",
+      },
+    ],
+    [
+      'the same, by way of a second file with the name of the one that is allowed',
+      'boundaries',
+      'server-cannot-unlock',
+      {
+        'packages/parts/encryption/a/fingerprint.ts': "export { forWeb } from '../index.ts'\n",
+        'packages/server/a.ts': "export { forWeb } from '../parts/encryption/a/fingerprint.ts'\n",
+      },
+    ],
+    [
+      'the server takes the library that unlocks',
+      'boundaries',
+      'one-door-to-locks',
+      { 'packages/server/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n" },
+    ],
+    [
+      'the same, by way of another part that takes it',
+      'boundaries',
+      'one-door-to-locks',
+      {
+        'packages/parts/sync/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from '../parts/sync/a.ts'\n",
+      },
     ],
   ])('%s', (_, check, says, files) => {
     const [command, args] = CHECKS[check]
