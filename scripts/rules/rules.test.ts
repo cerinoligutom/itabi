@@ -26,9 +26,13 @@ const CHECKS = {
 } as const
 
 describe('code that is fine goes through', () => {
-  test.each(Object.entries(CHECKS))('%s', (_, [command, args]) => {
-    expect(trial().run(command, [...args])).toMatchObject({ taken: true })
-  })
+  // The clean type run also exercises the valid browser examples below.
+  test.each(Object.entries(CHECKS).filter(([name]) => name !== 'types'))(
+    '%s',
+    (_, [command, args]) => {
+      expect(trial().run(command, [...args])).toMatchObject({ taken: true })
+    },
+  )
 })
 
 describe('code that breaks a rule is refused', () => {
@@ -296,6 +300,15 @@ describe('nothing in the packages escapes the check of types', () => {
       },
     ],
     [
+      'a project asks to write incremental build information',
+      ['packages/write/tsconfig.json: “incremental” differs'],
+      {
+        'packages/write/a.ts': 'export const a = 1\n',
+        'packages/write/tsconfig.json':
+          '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
+      },
+    ],
+    [
       'a broken config, an empty project and default browser libraries',
       [
         'TS18003',
@@ -315,7 +328,9 @@ describe('nothing in the packages escapes the check of types', () => {
   test('each mistake is reported even with unreadable projects', () => {
     const files = mistakes.flatMap(([, , files]) => Object.entries(files))
     expect(Object.keys(Object.fromEntries(files))).toHaveLength(files.length)
-    const result = trial(Object.fromEntries(files)).run(CHECKS.types[0], [...CHECKS.types[1]])
+    const { run } = trial(Object.fromEntries(files))
+    const result = run(CHECKS.types[0], [...CHECKS.types[1]])
+    expect(run('ls', ['packages/write']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
     expect(result.taken).toBe(false)
     for (const [name, messages] of mistakes)
       for (const message of messages) expect.soft(result.says, name).toContain(message)
@@ -328,16 +343,6 @@ describe('nothing in the packages escapes the check of types', () => {
     }).run(CHECKS.types[0], [...CHECKS.types[1]])
     expect(result.taken).toBe(false)
     expect(result.says).toContain('packages/tsconfig.json does not ask for the types of Node')
-  })
-
-  test('nothing is written, whatever a tsconfig.json asks for', () => {
-    const { run } = trial({
-      'packages/alone/a.ts': 'export const a = 1\n',
-      'packages/alone/tsconfig.json':
-        '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
-    })
-    expect(run(CHECKS.types[0], [...CHECKS.types[1]]).says).toContain('“incremental” differs')
-    expect(run('ls', ['packages/alone']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
   })
 
   test('taken without pnpm: browser zod, local timers, explicit files and tests in Node', () => {
@@ -381,7 +386,7 @@ describe('nothing in the packages escapes the check of types', () => {
     })
     const result = run('sh', [
       '-c',
-      `PATH=/usr/bin:/bin "${process.execPath}" scripts/types/check.ts`,
+      `PATH=/usr/bin:/bin "${process.execPath}" ${CHECKS.types[1][0]}`,
     ])
     expect(result.says.trim()).toBe('')
     expect(result.taken).toBe(true)
