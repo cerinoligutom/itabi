@@ -337,9 +337,60 @@ describe('a feature', () => {
       ['a function', () => 1],
       ['a date', new Date(0)],
       ['a map', new Map()],
+      ['what a search in a text found', /b(?<c>.)/.exec('abc')],
+      ['a list of a kind of its own', new (class extends Array<number> {})()],
+      ['a part whose name is a symbol', { [Symbol('a')]: 1 }],
+      ['a symbol on a list', Object.assign([1], { [Symbol('a')]: 1 })],
     ])('refuses %s, at any depth, and says nothing of what was in the row', (_, held) => {
       const message = 'a row of made/rows holds something that cannot be stored as it is'
-      for (const row of [{ held }, { list: [{ held }] }]) expect(() => bring(row)).toThrow(message)
+      for (const row of [{ held }, { list: [{ held }] }]) {
+        expect(() => bring(row)).toThrow(new TypeError(message))
+      }
+    })
+
+    test('refuses a list with an amount that a failed search put beside its items', () => {
+      const amounts: Money[] = [money(3)]
+      const at = amounts.findIndex((one) => one.currency === id('yen'))
+      amounts[at] = money(5, 'yen')
+      // The types see nothing wrong with it
+      const row: Row = { amounts }
+      expect(() => bring(row)).toThrow(TypeError)
+      // Not even if a gap makes up for it in number
+      expect(() => bring({ amounts: Object.assign(Array<Money>(1), { '-1': money(5) }) })).toThrow(
+        TypeError,
+      )
+    })
+
+    test('refuses a table or a row that was put beside the others in the same way', () => {
+      const tables = Object.assign([groups], { '-1': tableOf('made/rows', () => new Map()) })
+      expect(() => fill(BASE, features, tables)).toThrow('the list of tables holds something')
+      const rows = Object.assign(new Map(), { one: { a: 1 } })
+      const more = [tableOf('made/rows', () => rows)]
+      expect(() => fill(BASE, features, more)).toThrow('made/rows holds something besides its rows')
+    })
+
+    test('refuses half a character wherever a row, its key or its table has a name', () => {
+      const [half, other] = ['🍰'.slice(0, 1), '💰'.slice(0, 1)]
+      // Two of them that differ here would be one and the same key in a store
+      const keys = new Map([half, other].map((key) => [key, { a: 1 }]))
+      const key = new TypeError('a key of made/rows cannot be stored as it is')
+      expect(() => fill(BASE, features, [tableOf('made/rows', () => keys)])).toThrow(key)
+      const name = new TypeError('the name of a table cannot be stored as it is')
+      const twice = [half, half].map((one) => tableOf(one, () => new Map()))
+      expect(() => fill(BASE, features, twice)).toThrow(name)
+      for (const row of [{ [half]: 1 }, { a: [{ [half]: undefined }] }]) {
+        expect(() => bring(row)).toThrow(TypeError)
+      }
+      const whole = new Map([['🍰', { '💰': 1 }]])
+      const tables = fill(BASE, features, [tableOf('made/🍰', () => whole)])
+      expect(tables.get('made/🍰')).toEqual(whole)
+    })
+
+    test('keeps a part that is hidden, and one with any name', () => {
+      const hidden = Object.defineProperty({ a: 1 }, 'b', { value: 2 })
+      expect(bring({ held: hidden })).toStrictEqual({ held: { a: 1, b: 2 } })
+      const odd = JSON.parse('{"__proto__":1}')
+      expect(JSON.stringify(bring(odd))).toBe('{"__proto__":1}')
     })
 
     test('is refused by the types where they can tell', () => {

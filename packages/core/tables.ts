@@ -1,6 +1,5 @@
 import { standingsIn, type Standings } from './balances.ts'
 import type { DeviceId, EntryId } from './id.ts'
-import { isRecord } from './json.ts'
 import type { Kinds } from './kinds.ts'
 import type { Journal, Merged } from './merge.ts'
 
@@ -127,24 +126,35 @@ const TABLES = Object.entries({
   settings,
 } satisfies Record<string, Table['rows']>).map(([name, rows]): Table => ({ name, rows }))
 
-const isPlain = (held: unknown): held is Record<string, unknown> =>
-  isRecord(held) && [Object.prototype, null].includes(Object.getPrototypeOf(held))
+// Half a character, such as one part of an emoji cut in two, has no bytes of its own. In a store, two of them can
+// become the same
+const isWhole = (held: unknown): held is string => typeof held === 'string' && held.isWellFormed()
+
+// Besides its items, a list only has its length. What a failed search put at -1 would be lost in a copy without a word
+const isList = (held: unknown): held is readonly unknown[] =>
+  Array.isArray(held) &&
+  Object.getPrototypeOf(held) === Array.prototype &&
+  Reflect.ownKeys(held).length === held.length + 1
 
 /**
- * A copy of what a store gives back letter for letter. Anything else is refused and never turned into something
- * that can be stored, because it comes from a mistake, and a row that changes on its way would be saved each time.
+ * A copy that holds all that went in, and that a store gives back letter for letter. Only a part that is undefined
+ * is left out. Anything else is refused and never turned into something that can be stored, because it comes from
+ * a mistake, and a row that changes on its way would be saved each time.
  */
 const storable = (held: unknown, table: string): Plain => {
-  // This also visits the gaps in a list, which are then undefined
-  if (Array.isArray(held)) return Array.from(held, (one) => storable(one, table))
-  if (isPlain(held)) {
-    const parts = Object.entries(held).filter(([, one]) => one !== undefined)
-    return Object.fromEntries(parts.map(([part, one]) => [part, storable(one, table)]))
-  }
-  if (held === null || typeof held === 'boolean') return held
-  // Half a character, such as one part of an emoji cut in two, has no bytes of its own
-  if (typeof held === 'string' && held.isWellFormed()) return held
+  if (held === null || typeof held === 'boolean' || isWhole(held)) return held
   if (typeof held === 'number' && Number.isFinite(held) && !Object.is(held, -0)) return held
+  // A gap is undefined here, and so it is refused
+  if (isList(held)) return Array.from(held, (one) => storable(one, table))
+  if (typeof held === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(held))) {
+    // All of them, also symbols and what is hidden
+    const names = Reflect.ownKeys(held)
+    if (names.every(isWhole)) {
+      const parts = names.map((name) => [name, (held as Record<string, unknown>)[name]] as const)
+      const filled = parts.filter(([, one]) => one !== undefined)
+      return Object.fromEntries(filled.map(([name, one]) => [name, storable(one, table)]))
+    }
+  }
   // No message says what was in it
   throw new TypeError(`a row of ${table} holds something that cannot be stored as it is`)
 }
@@ -165,13 +175,20 @@ export const fillTables = <Features extends Kinds>(
 ): Map<string, Rows> => {
   const journal = merged as unknown as Journal
   const book = { journal, standings: standingsIn(journal, labels) }
+  if (!isList(brought)) throw new TypeError('the list of tables holds something besides its items')
   const filled = new Map<string, Rows>()
   for (const { name, rows } of [...TABLES, ...brought]) {
+    if (!isWhole(name)) throw new TypeError('the name of a table cannot be stored as it is')
     if (filled.has(name)) throw new TypeError(`two tables have the name ${name}`)
-    filled.set(
-      name,
-      new Map(Array.from(rows(book), ([key, row]) => [key, storable(row, name) as Row])),
-    )
+    const own = new Map<string, Row>()
+    const given = rows(book)
+    for (const [key, row] of given) {
+      if (!isWhole(key)) throw new TypeError(`a key of ${name} cannot be stored as it is`)
+      own.set(key, storable(row, name) as Row)
+    }
+    if (Reflect.ownKeys(given).length > 0)
+      throw new TypeError(`${name} holds something besides its rows`)
+    filled.set(name, own)
   }
   return filled
 }
