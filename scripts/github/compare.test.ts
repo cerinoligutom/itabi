@@ -1,72 +1,49 @@
-import '../git/by-folder.ts'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { differences } from './differences.ts'
 import { POLICY, RULES } from './rules.ts'
+import { OURS, standIn } from './stand-in.ts'
 
+const FOR = 'For github.com/cerinoligutom/itabi'
 const about = { id: 7, node_id: 'x', source: 'example/book', created_at: '2026-01-01', _links: {} }
 const copy = () => structuredClone(RULES) as typeof RULES & Record<string, unknown>
 const settings = (rules: typeof RULES, type: string) =>
   rules.rules.find((rule) => rule.type === type)!.parameters as Record<string, unknown>
 
-let home = ''
+let github: ReturnType<typeof standIn>
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'compare-'))
-  // Stands in for GitHub: it notes each call, and answers from a file
-  writeFileSync(
-    join(home, 'gh'),
-    `#!/usr/bin/env node
-const { appendFileSync, readFileSync } = require('node:fs')
-const args = process.argv.slice(2)
-appendFileSync(${JSON.stringify(join(home, 'calls'))}, JSON.stringify(args) + '\\n')
-const path = args.find((arg) => arg.startsWith('repos/')).replace('repos/{owner}/{repo}/', '')
-const answer = JSON.parse(readFileSync(${JSON.stringify(join(home, 'answers'))}, 'utf8'))[path.split('?')[0]]
-if (!answer) process.exit(1)
-console.log(JSON.stringify(answer))
-`,
-    { mode: 0o755 },
-  )
+  github = standIn({ origin: 'git@github.com:cerinoligutom/itabi.git' })
 })
-afterEach(() => rmSync(home, { recursive: true }))
+afterEach(() => github.close())
 
 const compare = (rules: object, pages: object[][] = [[{ id: 7, name: RULES.name }]]) => {
-  writeFileSync(
-    join(home, 'answers'),
-    JSON.stringify({
-      rulesets: pages,
-      'rulesets/7': [{ ...about, ...rules }],
-      'actions/policies': [{ policies: [{ id: 8, name: POLICY.name }] }],
-      'actions/policies/8': [{ ...about, target: 'actions', ...POLICY }],
-    }),
-  )
-  const { status, stdout } = spawnSync('node', ['scripts/github/compare.ts'], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${home}:${process.env.PATH}` },
+  github.answer({
+    [`${OURS}/rulesets`]: pages,
+    [`${OURS}/rulesets/7`]: [{ ...about, ...rules }],
+    [`${OURS}/actions/policies`]: [{ policies: [{ id: 8, name: POLICY.name }] }],
+    [`${OURS}/actions/policies/8`]: [{ ...about, target: 'actions', ...POLICY }],
   })
-  return { status, lines: stdout.trim().split('\n') }
+  const { status, lines } = github.run('compare')
+  return { status, lines }
 }
 
 test('the same rules pass, and the comparison only reads', () => {
   expect(compare(RULES)).toEqual({
     status: 0,
-    lines: ['The rules on GitHub are the ones in the script'],
+    lines: [FOR, 'The rules on GitHub are the ones in the script'],
   })
-  const calls = readFileSync(join(home, 'calls'), 'utf8').trim().split('\n')
   const call = (path: string) => [
     'api',
+    '--hostname',
+    'github.com',
     '-H',
     'X-GitHub-Api-Version: 2026-03-10',
-    `repos/{owner}/{repo}/${path}`,
+    `${OURS}/${path}`,
     '--paginate',
     '--slurp',
   ]
   // Any method or field on top of these could write
-  expect(calls.map((line) => JSON.parse(line) as string[])).toEqual([
+  expect(github.calls().map(({ args }) => args)).toEqual([
     call('rulesets?per_page=100'),
     call('actions/policies?per_page=50'),
     call('rulesets/7'),
@@ -80,6 +57,7 @@ test('a setting that the script does not know is named', () => {
   expect(compare(rules)).toEqual({
     status: 1,
     lines: [
+      FOR,
       'main: rules → pull_request → parameters → made_up_setting is not in the script. GitHub has true',
     ],
   })
@@ -88,22 +66,19 @@ test('a setting that the script does not know is named', () => {
 test('rules that are missing or that the script does not know are named, on every page', () => {
   expect(compare(RULES, [[{ id: 7, name: RULES.name }], [{ id: 9, name: 'other' }]])).toEqual({
     status: 1,
-    lines: ['rulesets: “other” (9) is not in the script'],
+    lines: [FOR, 'rulesets: “other” (9) is not in the script'],
   })
   expect(compare(RULES, [[]])).toEqual({
     status: 1,
-    lines: ['rulesets: “main” is missing on GitHub'],
+    lines: [FOR, 'rulesets: “main” is missing on GitHub'],
   })
 })
 
 test('when GitHub does not answer, nothing is called the same', () => {
-  writeFileSync(join(home, 'answers'), '{}')
-  const { status, stdout } = spawnSync('node', ['scripts/github/compare.ts'], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${home}:${process.env.PATH}` },
-  })
+  github.answer({})
+  const { status, stdout } = github.run('compare')
   expect(status).not.toBe(0)
-  expect(stdout).toBe('')
+  expect(stdout).toBe(`${FOR}\n`)
 })
 
 test('the order of a list means nothing', () => {
@@ -140,14 +115,4 @@ test('only what describes the rules as a whole is left out', () => {
     'inner → source is not in the script. GitHub has "x"',
   ])
   expect(differences({ target: 'branch' }, { target: 'tag' })).toHaveLength(1)
-})
-
-// gh asks git for the repository. This one answers nothing, so neither script gets further than its first question
-test.each(['compare', 'apply'])('%s means the repository of its folder, not of GIT_DIR', (name) => {
-  const gh = '#!/bin/sh\necho "GIT_DIR=$GIT_DIR" >> "$0.saw"\nexit 1\n'
-  writeFileSync(join(home, 'gh'), gh, { mode: 0o755 })
-  spawnSync('node', [`scripts/github/${name}.ts`], {
-    env: { ...process.env, PATH: `${home}:${process.env.PATH}`, GIT_DIR: '/nowhere' },
-  })
-  expect(readFileSync(join(home, 'gh.saw'), 'utf8')).toBe('GIT_DIR=\n')
 })

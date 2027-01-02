@@ -1,29 +1,22 @@
 // Compares the rules on GitHub with rules.ts. It only reads: node scripts/github/compare.ts
 import { execFileSync } from 'node:child_process'
 
-// gh asks git which repository this is
 import '../git/by-folder.ts'
 import { differences } from './differences.ts'
+import { API, repository } from './repository.ts'
 import { POLICY, RULES } from './rules.ts'
 
 type Named = { id: number; name: string }
 
+const repo = repository()
+
 // Without a method or a field, gh api only reads
 const read = <T>(path: string, ...args: string[]) =>
   JSON.parse(
-    execFileSync(
-      'gh',
-      [
-        'api',
-        '-H',
-        'X-GitHub-Api-Version: 2026-03-10',
-        `repos/{owner}/{repo}/${path}`,
-        '--paginate',
-        '--slurp',
-        ...args,
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] },
-    ),
+    execFileSync('gh', [...API, `${repo}/${path}`, '--paginate', '--slurp', ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+    }),
   ) as T[]
 
 const places = [
