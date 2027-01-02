@@ -239,26 +239,58 @@ describe('a request that is cut off', () => {
     expect(await cutOff.add(book, [writer(book)()])).toEqual([1])
   })
 
-  test('two processes that make the tables at the same moment take turns', async () => {
-    const { pool, close } = await testDatabase()
+  test('two processes that make the tables at the same moment take turns, whatever happens in another database', async () => {
+    const [{ pool, close }, other] = [await testDatabase(), await testDatabase()]
     onTestFinished(close)
+    onTestFinished(other.close)
+    // All the while, a third one is halfway through in a database of its own
+    const [halfway, goOn] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    onTestFinished(() => goOn.resolve())
+    const { pool: third } = await cutting(5, 'never', other.pool, () => {
+      halfway.resolve()
+      return goOn.promise
+    })
+    const elsewhere = prepare(third)
+    await Promise.race([halfway.promise, elsewhere])
+
+    /** Who has the lock of this database, or waits for it. Postgres lists those of all databases */
+    const locks = async (granted: boolean) => {
+      const { rows } = await pool.query(
+        `select pid from pg_locks join pg_database on pg_database.oid = database
+          where datname = current_database() and locktype = 'advisory' and objid = 103 and granted = $1`,
+        [granted],
+      )
+      return rows.map(({ pid }) => pid as number)
+    }
+    const pidOf = (from: pg.Pool) =>
+      new Promise<number>((resolve) =>
+        from.once('connect', (client) =>
+          resolve((client as unknown as { processID: number }).processID),
+        ),
+      )
     // The first has seen that there is nothing yet, and stops there until the second waits for it. Then it breaks
-    let second: Promise<void> | undefined
-    let waited = false
+    const { pool: two } = await cutting(undefined, undefined, pool)
+    const second = pidOf(two)
+    let ran: Promise<void> | undefined
+    let waiting: number[] = []
+    let holding: number[] = []
     const { pool: one, statements } = await cutting(5, 'before', pool, async () => {
       let done = false
-      second = prepare(pool).finally(() => (done = true))
-      const waits = "select from pg_locks where locktype = 'advisory' and not granted"
-      while (!done && !waited) waited = (await pool.query(waits)).rowCount === 1
+      ran = prepare(two).finally(() => (done = true))
+      while (!done && !waiting.length) waiting = await locks(false)
+      holding = await locks(true)
     })
+    const first = pidOf(one)
     await expect(prepare(one)).rejects.toThrow()
     expect(statements[4]).toBe('begin')
-    expect(waited).toBe(true)
-    await second
+    expect([holding, waiting]).toEqual([[await first], [await second]])
+    await ran
     // Its connection is still open, and holds up nobody else
-    expect((await pool.query("select from pg_locks where locktype = 'advisory'")).rowCount).toBe(0)
+    expect([await locks(true), await locks(false)]).toEqual([[], []])
     const book = id()
     expect(await (await openList(pool)).add(book, [writer(book)()])).toEqual([1])
+    goOn.resolve()
+    await elsewhere
   })
 
   test('a transaction that could not be taken back does not hold up the next writer', async () => {

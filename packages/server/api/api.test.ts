@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 type Database = Awaited<ReturnType<typeof testDatabase>>
 const addressOf = ({ pool }: Database) => {
   const { user, password, host, port, database } = pool.options
-  return `postgres://${user}:${password as string}@${host}:${port}/${database}`
+  return `postgres://${user}:${password as string}@${host}:${port}/${database}?sslmode=disable`
 }
 
 /** The server as a process of its own. `wrote` is all that came out of it */
@@ -186,13 +186,23 @@ describe('adding and reading', () => {
       })
   })
 
-  test('50 entries of 256 KiB, with the longest numbers, fit into one request and into one page', async () => {
+  test('50 entries of 256 KiB, with every part as long as it can be, fit into one request and into one page', async () => {
     const book = id()
     const next = device(book)
+    // The device has written so much that its numbers are about to run out
+    await add(book, [next()])
+    const last = 9_007_199_254_740_941
+    await database.pool.query('update entries set number = $1 where book = $2', [last, book])
     const sent = some(50, () => next(262_144))
-    for (const { note } of sent) note.place = Number.MAX_SAFE_INTEGER
-    expect(await add(book, sent)).toEqual({ status: 200, places: from1(50) })
-    const read = (await ask(path(book, 'entries?after=0'), { as: owns(book) })).entries as Sent[]
+    for (const [i, { label, note }] of sent.entries()) {
+      label.number = last + i + 1
+      note.place = 9_007_199_254_740_991
+    }
+    expect(sent[49]!.label.number).toBe(9_007_199_254_740_991)
+    // No honest request is larger, and this one leaves 21,773 bytes of the limit
+    expect(JSON.stringify(sent)).toHaveLength(17_528_624 - 21_773)
+    expect(await add(book, sent)).toEqual({ status: 200, places: from1(51).slice(1) })
+    const read = (await ask(path(book, 'entries?after=1'), { as: owns(book) })).entries as Sent[]
     // Not by “toEqual”, which would print 17 MB if it failed
     expect(read.every(({ locked }, i) => locked === sent[i]!.locked)).toBe(true)
     expect(read).toHaveLength(50)
@@ -431,7 +441,8 @@ describe('a request that is too large', () => {
 })
 
 describe('what is refused is a code, and changes nothing', () => {
-  const book = id()
+  // With a letter in it for sure, because one of the cases writes it in capitals
+  const book = `a${id().slice(1)}`
   const next = device(book)
   const good = next()
   const cases: [string, unknown, string, number][] = [
@@ -631,12 +642,18 @@ describe('what the server writes', () => {
       expect(one).toEqual({ failed: expect.stringMatching(/^(idle|add)$/), code: BROKEN })
   })
 
+  const FORM =
+    'postgres://<user>:<password>@<host>:<port>/<database>?sslmode=<disable or verify-full>'
   test.each([
-    ['without its setting', {}, 'DATABASE_URL is missing'],
-    ['with a wrong one', { DATABASE_URL: 'sentinel' }, 'DATABASE_URL is wrong'],
+    ['without its setting', {}, `DATABASE_URL is missing, as ${FORM}`],
+    [
+      'with a wrong one',
+      { DATABASE_URL: 'sentinel' },
+      `DATABASE_URL is wrong, and has to be ${FORM}`,
+    ],
     [
       'without its database',
-      { DATABASE_URL: 'postgres://sentinel:sentinel@127.0.0.1:1/sentinel' },
+      { DATABASE_URL: 'postgres://sentinel:sentinel@127.0.0.1:1/sentinel?sslmode=disable' },
       'its database says ECONNREFUSED',
     ],
   ])('%s it does not start, and says only why', async (_, env, why) => {
@@ -654,6 +671,14 @@ describe('what the server writes', () => {
     expect(child.exitCode).toBe(1)
     expect(wrote()).toContain('The server does not start: its database says 28P01\n')
     expect(wrote()).not.toMatch(/sentinel|127\.0\.0\.1/)
+  })
+
+  test('asked to encrypt, it does not go on without, if its database cannot', async () => {
+    const DATABASE_URL = addressOf(database).replace('=disable', '=verify-full')
+    const { child, closed, wrote } = run({ DATABASE_URL })
+    await closed
+    expect(child.exitCode).toBe(1)
+    expect(wrote()).toContain('The server does not start: its database says unknown\n')
   })
 })
 

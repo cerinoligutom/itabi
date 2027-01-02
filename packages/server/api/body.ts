@@ -3,7 +3,8 @@ import { LARGEST, PAGE, Refused, type Placed } from '../list/index.ts'
 
 /**
  * 17,528,624 bytes: 50 entries of 256 KiB each, which base64 makes a third longer, and 1 KiB for the rest of each and for the list around them.
- * So whatever the list would take fits into one request, and nobody has to split it by size
+ * So whatever the list would take fits into one request, and nobody has to split it by size. That goes for compact JSON, as JSON.stringify
+ * writes it. With spaces in between, or with \/ for each / of the base64, the largest ones do not fit
  */
 export const LIMIT = PAGE * (Math.ceil(LARGEST / 3) * 4 + 1024) + 1024
 
