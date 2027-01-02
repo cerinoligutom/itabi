@@ -707,6 +707,9 @@ describe('what readEntry() has settled', () => {
   })
 })
 
+// GitHub's computers took about five times as long as a Mac for this, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
 describe('any order of arrival', () => {
   const pool = '0123456789abcdef'.split('').map(id)
   const one = fc.constantFrom<string>(...pool, BOOK)
@@ -767,7 +770,7 @@ describe('any order of arrival', () => {
     })
     .map((others) => Object.entries({ ...BASE, ...others }))
 
-  test('gives the same answer for every entry', async () => {
+  test('gives the same answer for every entry', SLOW, async () => {
     const orders = book.chain((all) =>
       fc.tuple(
         fc.shuffledSubarray(all, { minLength: all.length }),

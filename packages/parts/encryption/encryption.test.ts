@@ -73,6 +73,9 @@ it('reproduces the random inputs and every byte of all four section 8 locks', as
   ).toBe(v.fromPassword.base)
 })
 
+// It works out the lock of the app for real. GitHub's computers took up to three times as long as a Mac
+const SLOW = { timeout: 60_000 }
+
 describe.each([
   ['web', web],
   ['tests', test],
@@ -399,7 +402,7 @@ describe.each([
     for (const bad of ['0'.repeat(23), 'U'.repeat(24), v.paper + '0'])
       expect(() => lock.recovery(bad)).toThrow()
   })
-  it('changes only the password lock and salt, leaving even the ring bytes alone', () => {
+  it('changes only the password lock and salt, leaving even the ring bytes alone', SLOW, () => {
     const { settings: next, keys } = lock.newPassword('made up again', undefined)
     expect(next).toMatchObject({ memoryMiB: 256, passes: 3 })
     expect(next.salt).not.toBe(settings.salt)
@@ -407,10 +410,24 @@ describe.each([
     expect(wrapped).toHaveLength(72)
     const back = lock.openUser(person, lock.password('made up again', next, settings), wrapped)
     expect(lock.openRing(back, person, 1, bytes(v.lockedRing), undefined)).toEqual(ring)
-    expect(
-      lock.newPassword('another invented password', { memoryMiB: 257, passes: 4 }).settings,
-    ).toMatchObject({ memoryMiB: 257, passes: 4 })
     expect(lock.openUser(person, lock.recovery(v.paper), bytes(v.fromRecovery.wrapped))).toBe(back)
+    // For real as well, because more than 256 MiB is where a limit on memory would show
+    const hash = vi.spyOn(s, 'crypto_pwhash')
+    try {
+      const last = { memoryMiB: 257, passes: 4 }
+      const { settings: higher } = lock.newPassword('another invented password', last)
+      expect(higher).toMatchObject({ memoryMiB: 257, passes: 4 })
+      expect(hash).toHaveBeenCalledExactlyOnceWith(
+        32,
+        'another invented password',
+        bytes(higher.salt),
+        4,
+        257 * 1048576,
+        s.crypto_pwhash_ALG_ARGON2ID13,
+      )
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
   it('binds a ring to its owner and number and keeps unknown fields', () => {
     const fresh = { ...ring, number: 2, more: { z: 2, a: 1 } }
