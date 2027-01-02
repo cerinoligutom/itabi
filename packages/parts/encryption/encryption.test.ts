@@ -411,8 +411,8 @@ describe.each([
     const back = lock.openUser(person, lock.password('made up again', next, settings), wrapped)
     expect(lock.openRing(back, person, 1, bytes(v.lockedRing), undefined)).toEqual(ring)
     expect(lock.openUser(person, lock.recovery(v.paper), bytes(v.fromRecovery.wrapped))).toBe(back)
-    // Only the costs count here, so libsodium is asked for them but does not work it out
-    const hash = vi.spyOn(s, 'crypto_pwhash').mockReturnValue(new Uint8Array(32) as never)
+    // For real as well, because more than 256 MiB is where a limit on memory would show
+    const hash = vi.spyOn(s, 'crypto_pwhash')
     try {
       const last = { memoryMiB: 257, passes: 4 }
       const { settings: higher } = lock.newPassword('another invented password', last)
