@@ -1,9 +1,9 @@
-// Several worktrees run side by side, so each one gets ten ports of its own and a database name of its own
+// Several worktrees run side by side, so each one gets ten ports of its own
 const FIRST = 4100
 const SIZE = 10
 const BLOCKS = 89
 
-export type Settings = Record<'WEB_PORT' | 'API_PORT' | 'METRO_PORT' | 'DATABASE_NAME', string>
+export type Settings = Record<'WEB_PORT' | 'API_PORT' | 'METRO_PORT', string>
 
 const start = (name: string) => {
   let sum = 0
@@ -21,11 +21,10 @@ export const pickBlock = (name: string, taken: ReadonlySet<number>) => {
   throw new Error(`All ${BLOCKS} blocks of ports are taken. Remove a worktree first`)
 }
 
-export const settingsFor = (name: string, block: number): Settings => ({
+export const settingsFor = (block: number): Settings => ({
   WEB_PORT: String(FIRST + block * SIZE),
   API_PORT: String(FIRST + block * SIZE + 1),
   METRO_PORT: String(FIRST + block * SIZE + 2),
-  DATABASE_NAME: `itabi_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`.slice(0, 63),
 })
 
 export const write = (settings: Settings) =>

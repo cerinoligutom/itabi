@@ -67,7 +67,9 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 
 ## Removing a worktree
 
-These steps leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+These steps leave no folder, no entry in git, no local branch and no database. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+
+Start only once nobody is working in the worktree any more. Removing the database interrupts tests that are still running. A set-up or test that starts during clean-up can leave a new container behind.
 
 **First, for either kind.** This changes no file and no branch:
 
@@ -80,6 +82,16 @@ id=$(gh pr view 31 --json state,headRefOid --jq 'select(.state == "MERGED").head
 ```
 
 Go on only if it prints `merged:` with an ID, and below that nothing but `!! .env.worktree` and `!! node_modules/`. The set-up makes those two by itself. Look at anything else, and save it outside the worktree or ask the owner. Orca deletes files that git ignores, such as `*.local`, without a word. Then run the check again.
+
+**Then its database, for either kind.** From the main checkout, on the latest `main`, with the path as `git worktree list` shows it:
+
+```sh
+node scripts/worktree/remove.ts /PATH/TO/WORKTREE
+```
+
+Go on only if it says that it removed the database, or that there is none, as with an older worktree. Then remove the worktree straight away and run no tests in between, because they make the database again. Without this step its container stays, and Orca does not mention it.
+
+If Docker does not answer, the command ends with an error. Start Docker and try again, even if the folder and its parent are gone. Check the path first. If a new worktree stands there, the command removes that one's database, so wait until nobody is using it.
 
 **The builder's:**
 

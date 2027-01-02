@@ -25,7 +25,7 @@ _Itabi_ is Filipino for “set it aside”. It is a money tracker for the iPhone
 
 ## Trying it
 
-You need Node 26 and pnpm 12.
+You need Node 26 and pnpm 12. Docker must be running for `pnpm check`.
 
 ```sh
 pnpm install

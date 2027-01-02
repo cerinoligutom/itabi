@@ -1,0 +1,6 @@
+{
+  // Runs in Node, and never in a browser
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["."]
+}
