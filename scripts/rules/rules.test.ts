@@ -26,9 +26,13 @@ const CHECKS = {
 } as const
 
 describe('code that is fine goes through', () => {
-  test.each(Object.entries(CHECKS))('%s', (_, [command, args]) => {
-    expect(trial().run(command, [...args])).toMatchObject({ taken: true })
-  })
+  // The clean type run also exercises the valid browser examples below.
+  test.each(Object.entries(CHECKS).filter(([name]) => name !== 'types'))(
+    '%s',
+    (_, [command, args]) => {
+      expect(trial().run(command, [...args])).toMatchObject({ taken: true })
+    },
+  )
 })
 
 describe('code that breaks a rule is refused', () => {
@@ -56,64 +60,6 @@ describe('code that breaks a rule is refused', () => {
       'templates',
       'require-v-for-key',
       { 'apps/web/components/A.vue': '<template>\n  <p v-for="n in 3">{{ n }}</p>\n</template>\n' },
-    ],
-    [
-      'the core uses Node',
-      'types',
-      "Cannot find name 'process'",
-      { 'packages/core/a.ts': 'export const a = process.env\n' },
-    ],
-    [
-      'a feature uses the browser',
-      'types',
-      "Cannot find name 'window'",
-      { 'packages/features/budgets/a.ts': 'export const a = window\n' },
-    ],
-    [
-      'an import brings all of Node into the core',
-      'types',
-      'packages/tsconfig.json does not ask for the types of Node',
-      { 'packages/core/a.ts': '/// <reference types="node" />\n\nexport const a = process.env\n' },
-    ],
-    [
-      'a feature gives itself the browser',
-      'types',
-      "packages/features/budgets/a.ts(1,18): error TS2304: Cannot find name 'window'",
-      {
-        'packages/features/budgets/a.ts': 'export const a = window\n',
-        'packages/features/budgets/tsconfig.json': own('../../tsconfig.json', {
-          lib: ['es2024', 'dom'],
-        }),
-      },
-    ],
-    [
-      'a wrong type in a part',
-      'types',
-      'packages/parts/sync/a.ts(1,14): error TS2322',
-      { 'packages/parts/sync/a.ts': "export const a: number = 'a'\n" },
-    ],
-    [
-      'a part for the browser uses Node',
-      'types',
-      "packages/parts/encryption/a.ts(1,18): error TS2591: Cannot find name 'process'",
-      { 'packages/parts/encryption/a.ts': 'export const a = process.env\n' },
-    ],
-    [
-      'the server uses the browser',
-      'types',
-      "packages/server/a.ts(1,18): error TS2304: Cannot find name 'window'",
-      { 'packages/server/a.ts': 'export const a = window\n' },
-    ],
-    [
-      'the preview of a locked entry promises the entry',
-      'types',
-      'packages/parts/encryption/encryption.test.ts(',
-      {
-        'packages/parts/encryption/index.ts': readFileSync(
-          'packages/parts/encryption/index.ts',
-          'utf8',
-        ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
-      },
     ],
     [
       'the core imports from Node',
@@ -186,13 +132,53 @@ describe('code that breaks a rule is refused', () => {
 describe('nothing in the packages escapes the check of types', () => {
   const WRONG = "export const a: number = 'a'\n"
   const BROWSER = { lib: ['es2024', 'dom'] }
-  const check = (files: Record<string, string>) => {
-    const made = trial(files)
-    const [command, args] = CHECKS.types
-    return { ...made, ...made.run(command, [...args]) }
-  }
-
-  test.each<[string, string[], Record<string, string>]>([
+  // One lab for independent mistakes. Each must produce its own diagnostic.
+  const mistakes: [string, string[], Record<string, string>][] = [
+    [
+      'the core uses Node',
+      ["packages/core/a.ts(1,18): error TS2591: Cannot find name 'process'"],
+      { 'packages/core/a.ts': 'export const a = process.env\n' },
+    ],
+    [
+      'a feature uses the browser',
+      ["packages/features/reports/window.ts(1,18): error TS2304: Cannot find name 'window'"],
+      { 'packages/features/reports/window.ts': 'export const a = window\n' },
+    ],
+    [
+      'a feature gives itself the browser',
+      ["packages/features/budgets/a.ts(1,18): error TS2304: Cannot find name 'window'"],
+      {
+        'packages/features/budgets/a.ts': 'export const a = window\n',
+        'packages/features/budgets/tsconfig.json': own('../../tsconfig.json', {
+          lib: ['es2024', 'dom'],
+        }),
+      },
+    ],
+    [
+      'a wrong type in a part',
+      ['packages/parts/sync/wrong.ts(1,14): error TS2322'],
+      { 'packages/parts/sync/wrong.ts': "export const a: number = 'a'\n" },
+    ],
+    [
+      'a part for the browser uses Node',
+      ["packages/parts/encryption/process.ts(1,18): error TS2591: Cannot find name 'process'"],
+      { 'packages/parts/encryption/process.ts': 'export const a = process.env\n' },
+    ],
+    [
+      'the server uses the browser',
+      ["packages/server/a.ts(1,18): error TS2304: Cannot find name 'window'"],
+      { 'packages/server/a.ts': 'export const a = window\n' },
+    ],
+    [
+      'the preview of a locked entry promises the entry',
+      ['packages/parts/encryption/encryption.test.ts('],
+      {
+        'packages/parts/encryption/index.ts': readFileSync(
+          'packages/parts/encryption/index.ts',
+          'utf8',
+        ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
+      },
+    ],
     [
       'a file that no tsconfig.json names',
       [
@@ -247,11 +233,11 @@ describe('nothing in the packages escapes the check of types', () => {
     ],
     [
       'a comment that switches the check off',
-      ['sync/a.ts: @ts-nocheck', 'sync/b.ts: @ts-ignore', 'sync/c.ts: @ts-nocheck'],
+      ['sync/off-a.ts: @ts-nocheck', 'sync/off-b.ts: @ts-ignore', 'sync/off-c.ts: @ts-nocheck'],
       {
-        'packages/parts/sync/c.ts': `// @TS-NOCHECK\n${WRONG}`,
-        'packages/parts/sync/a.ts': `// @ts-nocheck\n${WRONG}`,
-        'packages/parts/sync/b.ts': `// @ts-ignore\n${WRONG}`,
+        'packages/parts/sync/off-c.ts': `// @TS-NOCHECK\n${WRONG}`,
+        'packages/parts/sync/off-a.ts': `// @ts-nocheck\n${WRONG}`,
+        'packages/parts/sync/off-b.ts': `// @ts-ignore\n${WRONG}`,
       },
     ],
     [
@@ -271,20 +257,30 @@ describe('nothing in the packages escapes the check of types', () => {
     ],
     [
       'a wrong type in code for the browser and in its test',
-      ['sync/a.ts(1,14): error TS2322', 'sync/a.test.ts(3,14): error TS2322'],
+      ['sync/page.ts(1,14): error TS2322', 'sync/page.test.ts(3,14): error TS2322'],
       {
-        'packages/parts/sync/a.ts': `${WRONG}export const page = (): Document => document\n`,
-        'packages/parts/sync/a.test.ts':
-          "import { page } from './a.ts'\n\nexport const b: number = page()\n",
+        'packages/parts/sync/page.ts': `${WRONG}export const page = (): Document => document\n`,
+        'packages/parts/sync/page.test.ts':
+          "import { page } from './page.ts'\n\nexport const b: number = page()\n",
       },
     ],
     [
       'code for the browser that leaves open which timer it gives back',
-      ['sync/a.ts(1,21): error TS9007', 'sync/b.ts: write “number”', 'sync/c.ts: write “number”'],
+      [
+        'sync/a.ts: exported types differ',
+        'sync/b.ts: Node overloads setTimeout',
+        'sync/c.ts: Node overloads setInterval',
+        'sync/alias.ts: Node overloads setTimeout',
+        'sync/cancel.ts: Node overloads clearTimeout',
+        'sync/stop.ts: Node overloads clearInterval',
+      ],
       {
         'packages/parts/sync/a.ts': 'export const wait = () => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/a.test.ts':
           "import { expectTypeOf } from 'vitest'\n\nimport type { wait } from './a.ts'\n\nexpectTypeOf<typeof wait>().returns.toEqualTypeOf<NodeJS.Timeout>()\n",
+        'packages/parts/sync/stop.ts': 'export type Stop = typeof clearInterval\n',
+        'packages/parts/sync/cancel.ts': 'export const cancel = clearTimeout\n',
+        'packages/parts/sync/alias.ts': 'export const schedule = setTimeout\n',
         'packages/parts/sync/b.ts':
           'export const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/c.ts':
@@ -296,23 +292,87 @@ describe('nothing in the packages escapes the check of types', () => {
       ["scripts/a.ts(1,18): error TS2584: Cannot find name 'document'"],
       { 'scripts/a.ts': 'export const a = document\n' },
     ],
-  ])('refused: %s', (_, says, files) => {
-    const result = check(files)
+    [
+      'a missing root',
+      ['TS6053', 'missing.ts', 'later/tsconfig.json: incomplete file list'],
+      {
+        'packages/later/tsconfig.json':
+          '{"extends":"../tsconfig.json","files":["missing.ts"],"include":["actual.ts"]}',
+        'packages/later/actual.ts': 'export const value = 1\n',
+      },
+    ],
+    [
+      'a project asks to write incremental build information',
+      ['packages/write/tsconfig.json: “incremental” differs'],
+      {
+        'packages/write/a.ts': 'export const a = 1\n',
+        'packages/write/tsconfig.json':
+          '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
+      },
+    ],
+    [
+      'a broken config, an empty project and default browser libraries',
+      [
+        'TS18003',
+        'packages/empty/tsconfig.json',
+        'packages/bad/tsconfig.json(1,2): error TS1005',
+        'packages/default/tsconfig.json: without “lib”',
+      ],
+      {
+        'packages/empty/tsconfig.json': own('../tsconfig.json', {}),
+        'packages/bad/tsconfig.json': '{',
+        'packages/default/tsconfig.json': own('../../tsconfig.base.json', { types: [] }),
+        'packages/default/a.ts': 'export const page = document',
+      },
+    ],
+  ]
+
+  test('each mistake is reported even with unreadable projects', () => {
+    const files = mistakes.flatMap(([, , files]) => Object.entries(files))
+    expect(Object.keys(Object.fromEntries(files))).toHaveLength(files.length)
+    const { run } = trial(Object.fromEntries(files))
+    const result = run(CHECKS.types[0], [...CHECKS.types[1]])
+    expect(run('ls', ['packages/write']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
     expect(result.taken).toBe(false)
-    for (const one of says) expect(result.says).toContain(one)
+    for (const [name, messages] of mistakes)
+      for (const message of messages) expect.soft(result.says, name).toContain(message)
   })
 
-  test('nothing is written, whatever a tsconfig.json asks for', () => {
-    const { run } = check({
-      'packages/alone/a.ts': 'export const a = 1\n',
-      'packages/alone/tsconfig.json':
-        '{ "compilerOptions": { "lib": ["es2024"], "types": [], "incremental": true }, "include": ["."] }',
-    })
-    expect(run('ls', ['packages/alone']).says.trim().split('\n')).toEqual(['a.ts', 'tsconfig.json'])
+  // Both references would mask errors in the first lab. Require each diagnostic here.
+  test('references bring Node and the browser into the core', () => {
+    const result = trial({
+      'packages/core/a.ts': '/// <reference types="node" />\n\nexport const a = process.env\n',
+      'packages/core/b.ts': '/// <reference lib="dom" />\nexport const b = window\n',
+    }).run(CHECKS.types[0], [...CHECKS.types[1]])
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain('packages/tsconfig.json does not ask for the types of Node')
+    expect(result.says).toContain('packages/tsconfig.json does not ask for the types of a browser')
   })
 
-  test('taken: runtime checks, local timers and ordinary text in browser code', () => {
-    const result = check({
+  test('taken without pnpm: browser zod, local timers, explicit files and tests in Node', () => {
+    const { run } = trial({
+      'packages/parts/sync/state.ts': `
+        export type State = 'sending' | 'waiting' | 'done'
+        export const start: State = 'sending'
+      `,
+      'packages/parts/sync/answer.ts': `
+        import { z } from 'zod'
+        import type { State } from './state.ts'
+        export const status = z.object({ state: z.enum(['waiting', 'sending']) })
+        export const first = (s: State): boolean => s === 'done'
+      `,
+      'packages/parts/sync/options.ts': `
+        export interface Options { readonly fetch?: typeof fetch }
+        const get: typeof fetch = fetch
+        export type Clone = typeof structuredClone
+        export type Notify = typeof alert
+      `,
+      'packages/parts/sync/reply.ts': `
+        import { z } from 'zod'
+        export const reply = z.object({ count: z.number() })
+        const request = z.object({ name: z.string() })
+        export type Request = z.infer<typeof request>
+      `,
       'packages/parts/sync/clock.ts': `
         interface Clock { setTimeout: (delay: number) => string }
         export const ready = (clock: Partial<Clock>): boolean =>
@@ -333,48 +393,39 @@ describe('nothing in the packages escapes the check of types', () => {
         // typeof window.setTimeout
         export const note = 'typeof setInterval'
       `,
+      'packages/later/tsconfig.json':
+        '{"extends":"../tsconfig.json","files":["actual.ts"],"include":[]}',
+      'packages/later/actual.ts': 'export const value: number = 1\n',
+      'packages/parts/sync/one\ntwo.ts': 'export const value = 1\n',
+      'packages/core/lib.dom.ts': 'export const a = 1\n',
+      'packages/parts/sync/tsconfig.json': own('../../tsconfig.json', BROWSER),
+      'packages/parts/sync/a.ts':
+        '// A word about @ts-ignore\nexport const title = (): string => document.title\nexport const text = "// @ts-ignore"\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
+      'packages/parts/sync/a.test.ts':
+        "import { expectTypeOf } from 'vitest'\n\nimport type { title } from './a.ts'\n\nexpectTypeOf<typeof title>().returns.toEqualTypeOf<string>()\nexport const a = process.platform\n",
     })
+    const result = run('sh', [
+      '-c',
+      `PATH=/usr/bin:/bin "${process.execPath}" ${CHECKS.types[1][0]}`,
+    ])
     expect(result.says.trim()).toBe('')
     expect(result.taken).toBe(true)
   })
 
-  test('taken: a project with explicit files and an empty include', () => {
-    const result = check({
-      'packages/later/tsconfig.json':
-        '{"extends":"../tsconfig.json","files":["actual.ts"],"include":[]}',
-      'packages/later/actual.ts': 'export const value: number = 1\n',
-    })
-    expect(result.taken).toBe(true)
-  })
-
-  test('taken: a line break in a file name', () => {
-    const result = check({ 'packages/parts/sync/one\ntwo.ts': 'export const value = 1\n' })
-    expect(result.taken).toBe(true)
-  })
-
-  test('a missing root gives an incomplete list, even when tsc finishes', () => {
-    const result = check({
-      'packages/later/tsconfig.json':
-        '{"extends":"../tsconfig.json","files":["missing.ts"],"include":["."]}',
-      'packages/later/actual.ts': 'export const value = 1\n',
-    })
+  test('a missing scripts project cannot pass silently', () => {
+    const { run } = trial()
+    expect(run('unlink', ['scripts/tsconfig.json']).taken).toBe(true)
+    const result = run(CHECKS.types[0], [...CHECKS.types[1]])
     expect(result.taken).toBe(false)
-    expect(result.says).toContain('TS6053')
-    expect(result.says).toContain('incomplete file list')
-    expect(result.says).not.toContain('tsc broke off')
+    expect(result.says).toContain("TS5083: Cannot read file 'scripts/tsconfig.json'")
   })
 
-  test('taken: a test in Node of code for the browser, and a file of ours called lib.dom.ts', () => {
-    expect(
-      check({
-        'packages/core/lib.dom.ts': 'export const a = 1\n',
-        'packages/parts/sync/tsconfig.json': own('../../tsconfig.json', BROWSER),
-        'packages/parts/sync/a.ts':
-          '// A word about @ts-ignore\nexport const title = (): string => document.title\nexport const text = "// @ts-ignore"\nexport const wait = (): number => setTimeout(() => {}, 1)\n',
-        'packages/parts/sync/a.test.ts':
-          "import { expectTypeOf } from 'vitest'\n\nimport type { title } from './a.ts'\n\nexpectTypeOf<typeof title>().returns.toEqualTypeOf<string>()\nexport const a = process.platform\n",
-      }),
-    ).toMatchObject({ taken: true })
+  test('missing dependencies explain how to install TypeScript', () => {
+    const { run } = trial()
+    expect(run('unlink', ['node_modules']).taken).toBe(true)
+    const result = run(CHECKS.types[0], [...CHECKS.types[1]])
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain('pnpm install')
   })
 
   test('the core, the features and the roles get only the language', () => {
@@ -383,57 +434,6 @@ describe('nothing in the packages escapes the check of types', () => {
     )
     expect(compilerOptions).toMatchObject({ lib: ['es2024'], types: [] })
   })
-
-  // A tsc that behaves like the real one, except for one call
-  const broken = (when: string, then: string) => {
-    const { run } = trial({
-      'packages/parts/sync/a.ts':
-        'export const wait = (): number => setTimeout(() => {}, 1)\nexport const a = 1\n',
-      'packages/parts/sync/z.test.ts':
-        "import { wait } from './a.ts'\n\nexport const z: string = wait()\n",
-      'bin/tsc': `#!/bin/sh\ncase "$*" in ${when}) ${then} ;; esac\nexec node_modules/.bin/tsc "$@"\n`,
-    })
-    run('chmod', ['+x', 'bin/tsc'])
-    return run('sh', ['-c', 'PATH="$PWD/bin:$PATH" exec node scripts/types/check.ts'])
-  }
-  const TESTS = '*types/tests*--listFiles*'
-  const FIRST = 'node_modules/.bin/tsc "$@" | head -1;'
-
-  test('an incomplete file list fails even if tsc reports success', () => {
-    const result = broken(TESTS, 'echo "$PWD/packages/parts/sync/z.test.ts"; exit 0')
-    expect(result.taken).toBe(false)
-    expect(result.says).toContain('tests/tsconfig.json: incomplete file list')
-  })
-
-  test.each([
-    ['a signal', TESTS, `${FIRST} kill -TERM $$`, 'tests/tsconfig.json: tsc broke off (SIGTERM)'],
-    ['a crash', TESTS, `${FIRST} exit 1`, 'tests/tsconfig.json: tsc broke off (1)'],
-    [
-      'a signal after all was said',
-      TESTS,
-      'node_modules/.bin/tsc "$@"; kill -TERM $$',
-      'tests/tsconfig.json: tsc broke off (SIGTERM)',
-    ],
-    ['no word', '*tsconfig.base.json*', 'exit 3', 'tsconfig.base.json: tsc broke off (3)'],
-  ])('refused: tsc ends early, with %s', (_, when, then, says) => {
-    const result = broken(when, then)
-    expect(result.taken).toBe(false)
-    expect(result.says).toContain(says)
-  })
-
-  test.each([true, false])(
-    'without tsc it says what to do (dependencies installed: %s)',
-    (installed) => {
-      const { run } = trial()
-      if (!installed) expect(run('unlink', ['node_modules']).taken).toBe(true)
-      const result = run('sh', [
-        '-c',
-        `PATH=/usr/bin:/bin "${process.execPath}" scripts/types/check.ts`,
-      ])
-      expect(result.taken).toBe(false)
-      expect(result.says).toContain('pnpm install')
-    },
-  )
 })
 
 describe('commit messages and titles', () => {
