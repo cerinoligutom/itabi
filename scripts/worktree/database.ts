@@ -1,4 +1,5 @@
 // A Postgres for the tests of one worktree, in a container of its own. All about it is asked from that container each time
+import '../git/by-folder.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'

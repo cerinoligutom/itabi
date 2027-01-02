@@ -1,4 +1,5 @@
 // A small copy of the repository in a temporary folder, where a rule can be broken on purpose
+import '../git/by-folder.ts'
 import { spawnSync } from 'node:child_process'
 import {
   cpSync,
@@ -18,7 +19,7 @@ export const workflows = (folder = '.github/workflows') =>
     .filter((name) => /\.ya?ml$/i.test(name))
     .map((name) => join(folder, name))
 
-const CONFIG = [
+export const CONFIG = [
   '.dependency-cruiser.cjs',
   '.gitignore',
   '.jscpd.json',
@@ -30,6 +31,7 @@ const CONFIG = [
   'packages/core',
   'packages/parts/encryption',
   'packages/tsconfig.json',
+  'scripts/git',
   'scripts/tsconfig.json',
   'scripts/types',
   'tsconfig.base.json',

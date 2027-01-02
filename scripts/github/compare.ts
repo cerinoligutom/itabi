@@ -1,6 +1,8 @@
 // Compares the rules on GitHub with rules.ts. It only reads: node scripts/github/compare.ts
 import { execFileSync } from 'node:child_process'
 
+// gh asks git which repository this is
+import '../git/by-folder.ts'
 import { differences } from './differences.ts'
 import { POLICY, RULES } from './rules.ts'
 

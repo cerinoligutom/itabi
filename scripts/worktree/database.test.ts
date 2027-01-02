@@ -1,7 +1,9 @@
 // With the real Docker, and worktrees in a temporary folder. What needs none is asked with a Docker that does not answer
+import '../git/by-folder.ts'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -37,6 +39,7 @@ beforeAll(() => {
   copyFileSync('package.json', join(main, 'package.json'))
   copyFileSync('scripts/worktree/remove.ts', remove)
   copyFileSync('scripts/worktree/database.ts', join(main, 'database.ts'))
+  cpSync('scripts/git', join(home, 'git'), { recursive: true })
   const who = ['-c', 'user.name=a', '-c', 'user.email=a@example.com']
   git(...who, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'a')
   return () => rmSync(home, { recursive: true, force: true })
@@ -184,3 +187,21 @@ test('a .git file alone does not make a linked worktree of this repository', asy
     expect.soft(ran.says).toContain('no worktree')
   }
 })
+
+test('the folder decides which repository is meant, not the variables of git', async () => {
+  const folder = worktree('mine')
+  const other = join(home, 'astray')
+  const foreign = join(home, 'astray-linked')
+  git('clone', '-q', main, other)
+  git('-C', other, 'worktree', 'add', '-q', '--detach', foreign)
+  const astray = { ...OFF, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other }
+
+  expect((await run(SET_UP, [], folder, astray)).says).toContain('mine is ready')
+  expect(existsSync(join(folder, '.env.worktree'))).toBe(true)
+  expect(existsSync(join(other, '.env.worktree'))).toBe(false)
+
+  const wrong = await run(remove, [foreign], folder, astray)
+  expect(wrong).toMatchObject({ status: 1, says: expect.stringContaining('no worktree of this') })
+  // This one is taken, and only Docker is missing
+  expect((await run(remove, [folder], folder, astray)).says).toContain('may still have a database')
+}, 30_000)

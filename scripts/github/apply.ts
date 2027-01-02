@@ -2,6 +2,8 @@
 //                                      node scripts/github/apply.ts --go   does them. It can be run again at any time
 import { execFileSync } from 'node:child_process'
 
+// gh asks git which repository this is
+import '../git/by-folder.ts'
 import { POLICY, RULES, steps } from './rules.ts'
 
 const gh = (args: string[], body?: unknown) =>
