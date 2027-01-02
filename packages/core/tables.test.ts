@@ -292,19 +292,121 @@ describe('a feature', () => {
     expect(() => fill(BASE, features, twice)).toThrow(`two tables have the name ${name}`)
   })
 
-  test('that is left out or switched off leaves every other table as it was', async () => {
-    let seen = 0
+  test('that is left out or switched off leaves every table of the core as it was', async () => {
+    const seen = { groups: 0, must: 0 }
     await fc.assert(
       fc.property(histories('made/group'), (texts) => {
-        const [own, ...others] = listOf(fill(texts)).toReversed()
-        seen += own![1].length
-        expect(listOf(fill(texts, {}, [])).toReversed()).toStrictEqual(others)
+        const journal = journalOf(texts)
+        const own = listOf(fillTables(journal, NONE, [groups]))
+        const core = own.slice(0, -1)
+        expect(listOf(fillTables(journal, NONE, []))).toStrictEqual(core)
         const off = write('switch', { features: ['made'], on: false }, 9e9)
-        const without = listOf(fill([...texts, [id('off'), off]])).toReversed()
-        expect(without).toStrictEqual([['made/groups', []], ...others])
+        expect(listOf(fill([...texts, [id('off'), off]]))).toStrictEqual([
+          ...core,
+          ['made/groups', []],
+        ])
+        seen.groups += own.at(-1)![1].length
+        for (const { state, raw } of journal.checked.values()) {
+          if (raw?.must && state === 'counts') seen.must++
+        }
       }),
     )
-    expect(seen).toBeGreaterThan(50)
+    expect(Math.min(seen.groups, seen.must)).toBeGreaterThan(50)
+  })
+
+  describe('with a table of its own', () => {
+    const bring = (row: unknown) =>
+      fill(BASE, features, [tableOf('made/rows', () => new Map([['one', row as Row]]))])
+        .get('made/rows')!
+        .get('one')
+
+    test('has rows of plain data, in which a part that is undefined is left out', () => {
+      const row = { a: [1, [0.5, { b: 'x', c: undefined }], null], d: undefined, e: '🍰', f: true }
+      expect(bring(row)).toStrictEqual({ a: [1, [0.5, { b: 'x' }], null], e: '🍰', f: true })
+    })
+
+    test.each([
+      ['undefined in a list', [undefined]],
+      ['a gap in a list', [1].concat(Array<number>(1), 2)],
+      ['NaN', Number.NaN],
+      ['a number without an end', Number.POSITIVE_INFINITY],
+      ['one below zero', Number.NEGATIVE_INFINITY],
+      ['-0', -0],
+      ['half a character', '🍰'.slice(0, 1)],
+      ['a whole number without a limit', 1n],
+      ['a function', () => 1],
+      ['a date', new Date(0)],
+      ['a map', new Map()],
+    ])('refuses %s, at any depth, and says nothing of what was in the row', (_, held) => {
+      const message = 'a row of made/rows holds something that cannot be stored as it is'
+      for (const row of [{ held }, { list: [{ held }] }]) expect(() => bring(row)).toThrow(message)
+    })
+
+    test('is refused by the types where they can tell', () => {
+      // @ts-expect-error -- undefined in a list
+      const list: Row = { held: [undefined] }
+      // @ts-expect-error -- a whole number without a limit
+      const big: Row = { held: 1n }
+      // @ts-expect-error -- a date
+      const date: Row = { held: new Date(0) }
+      // @ts-expect-error -- a map
+      const map: Row = { held: new Map() }
+      for (const row of [list, big, date, map]) expect(() => bring(row)).toThrow(TypeError)
+    })
+  })
+})
+
+describe('an app that does not know the kind of a feature', () => {
+  const day = realDay('2027-01-31')
+  const must = { must: ['made/group'] }
+  const body = { account: id('cash'), amount: money(5), category: id('cakes'), day: '2027-01-11' }
+  const fix = { of: id('A'), set: { amount: money(7) }, was: {} }
+  /** What is in cash, and what became of the expense and its correction */
+  const look = (more: [object, object], kinds: object) => {
+    const journal = journalOf(
+      [
+        ...BASE,
+        [id('A'), write('expense', body, 10, more[0])],
+        [id('F'), write('correct', fix, 11, more[1])],
+      ],
+      kinds,
+    )
+    const { amount } = balancesOn(journal, day, NONE).accounts.get(id('cash'))!
+    const tables = fillTables(journal, NONE, [])
+    const states = [id('A'), id('F')].map((one) => journal.checked.get(one)!.state)
+    return [(amount as Money).minor, tables.get('entries')!.size, ...states]
+  }
+
+  test('has the same balances without `must`, and leaves out and reports what has it there', () => {
+    const all = [893, 1, 'counts', 'counts']
+    for (const more of [
+      [{}, {}],
+      [{}, must],
+      [must, {}],
+      [must, must],
+    ] as [object, object][]) {
+      expect(look(more, features)).toEqual(all)
+    }
+    expect(look([{}, {}], {})).toEqual(all)
+    // The value before the correction holds
+    expect(look([{}, must], {})).toEqual([895, 1, 'counts', 'missing'])
+    expect(look([must, {}], {})).toEqual([900, 0, 'missing', 'counts'])
+    expect(look([must, must], {})).toEqual([900, 0, 'missing', 'missing'])
+  })
+
+  test('fills every table of the core alike, as long as nothing has it in `must`', async () => {
+    let without = 0
+    await fc.assert(
+      fc.property(histories('made/group'), (texts) => {
+        const needs = texts.filter(([, text]) => text.includes('"must"'))
+        const { checked } = journalOf(texts, {})
+        for (const [one] of needs) expect(checked.get(one)!.state).toBe('missing')
+        without += needs.length
+        const free = texts.filter((one) => !needs.includes(one))
+        expect(listOf(fill(free, {}, []))).toStrictEqual(listOf(fill(free, features, [])))
+      }),
+    )
+    expect(without).toBeGreaterThan(50)
   })
 })
 

@@ -33,7 +33,7 @@ export const histories = (category: string): fc.Arbitrary<[EntryId, string][]> =
   return fc.array(step, { minLength: 50, maxLength: 80 }).map((steps) => {
     const texts: [EntryId, string][] = []
     const made: Record<string, EntryId[]> = {}
-    const write = (group: string, kind: string, body: unknown) => {
+    const write = (group: string, kind: string, body: unknown, more: object = {}) => {
       const at = texts.length
       const name = id(`${at} ${group}`)
       // Three devices, whose numbers have gaps, a few hours apart
@@ -42,7 +42,7 @@ export const histories = (category: string): fc.Arbitrary<[EntryId, string][]> =
       // One of the clocks is half an hour behind
       const clock = place.at - (at % 3 ? 0 : 1_800_000)
       const written = { ...place, clock, zone: 'Made/Up' }
-      texts.push([name, madeUpText(kind, body, 0, { by, written })])
+      texts.push([name, madeUpText(kind, body, 0, { by, written, ...more })])
       ;(made[group] ??= []).push(name)
     }
     /** One of those there are so far, rather a late one, and now and then something else altogether */
@@ -69,8 +69,10 @@ export const histories = (category: string): fc.Arbitrary<[EntryId, string][]> =
     for (const [what, one, other, small] of steps) {
       const day = `2027-01-${String(10 + small).padStart(2, '0')}`
       const account = pick('account', other)
+      // Only an app that knows the kind can read these
+      const must = one % 8 ? {} : { must: [category] }
       const correct = (of: EntryId, set: object) =>
-        write('correct', 'correct', { of, set, was: {} })
+        write('correct', 'correct', { of, set, was: {} }, must)
       if (what === 'category') {
         const words = [...Array<string>(6).fill('spending'), 'income', 'saving', 'giving']
         // Half of them go into the last one, so that some rows get as deep as they can
@@ -80,7 +82,7 @@ export const histories = (category: string): fc.Arbitrary<[EntryId, string][]> =
       } else if (what === 'log') {
         const sort = small ? { category: pick('category', one) } : {}
         const body = { account, amount: money(account, one), day, ...sort }
-        write(what, other % 4 ? 'expense' : 'income', body)
+        write(what, other % 4 ? 'expense' : 'income', body, must)
       } else if (what === 'move') {
         const fee = { amount: money(account, small), category: pick('category', one) }
         const to = pick('account', other + 1)

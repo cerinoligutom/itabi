@@ -184,6 +184,30 @@ describe('a category that was taken out', () => {
 describe('an entry counts', () => {
   const both = { out: add(), in: add(undefined, 'income'), odd: add(undefined, 'saving') }
 
+  test.each([
+    ['an expense', () => spend('out')],
+    ['the fee of a transfer', () => move('out')],
+  ])('only while it is there: %s that was taken out, and put back', (_, make) => {
+    const more = { ...both, A: make(), x: remove('A') }
+    expect(open(more).counts).toEqual({})
+    expect(open({ ...more, y: putback('A') }).counts).toEqual({ A: 'out' })
+  })
+
+  test.each([
+    ['an expense', () => spend('out'), false],
+    ['the fee of a transfer', () => move('out'), true],
+  ])('only while it is in the sums: %s in another currency, and put right', (_, make, fee) => {
+    const pay = (currency: string) => {
+      const amount = { currency: id(currency), minor: 7 }
+      const set = { amount, ...(fee && { fee: { amount, category: id('out') } }) }
+      return write('correct', { of: id('A'), set, was: {} }, ++at + 9)
+    }
+    const yen = write('currency', { code: 'JPY', decimals: 0, symbol: '¥' }, 4)
+    const more = { ...both, yen, A: make(), x: pay('yen') }
+    expect(open(more).counts).toEqual({})
+    expect(open({ ...more, y: pay('peso') }).counts).toEqual({ A: 'out' })
+  })
+
   test('only in a category that is for its kind, and a fee is for spending', () => {
     const { counts } = open({
       ...both,
@@ -235,17 +259,37 @@ describe('in made-up histories', () => {
     expect(seen).toEqual(new Set([1, 2, 3, 4, 5]))
   })
 
-  test('without this feature, every table of the core stays the same', async () => {
+  test('without the tables of this feature, those of the core stay the same', async () => {
     let own = 0
     await fc.assert(
       fc.property(histories(KIND), (texts) => {
-        const all = fill(texts)
-        expect(fill(texts, {}, [])).toStrictEqual(all.slice(0, -2))
-        own += all.at(-1)!.rows.length
+        const journal = journalOf(texts)
+        const all = [...fillTables(journal, new Map(), categories.tables)]
+        const core = [...fillTables(journal, new Map(), [])]
+        expect(core).toStrictEqual(all.slice(0, -2))
+        own += all.at(-1)![1].size
       }),
       { numRuns: 200 },
     )
     expect(own).toBeGreaterThan(50)
+  })
+
+  test('each entry with a category is one that is there and in the sums', async () => {
+    const seen = { out: 0, apart: 0 }
+    await fc.assert(
+      fc.property(histories(KIND), (texts) => {
+        const journal = journalOf(texts)
+        const tables = fillTables(journal, new Map(), categories.tables)
+        const where = tables.get('categories/entries')!
+        for (const [one, { isThere, isApart }] of tables.get('entries')!) {
+          if (where.has(one)) expect([isThere, isApart]).toEqual([true, false])
+          if (!isThere) seen.out++
+          if (isApart) seen.apart++
+        }
+      }),
+      { numRuns: 200 },
+    )
+    expect(Math.min(seen.out, seen.apart)).toBeGreaterThan(50)
   })
 
   test('any order of arrival gives the same, and each row is equal to its stored copy', async () => {

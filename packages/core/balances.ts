@@ -285,6 +285,8 @@ export type Standing = {
 }
 export type Standings = Omit<Balances, 'accounts'> & {
   readonly accounts: ReadonlyMap<EntryId, Standing>
+  /** The entries that only go wrong together. They are in no sum */
+  readonly apart: ReadonlySet<EntryId>
 }
 
 /**
@@ -334,7 +336,7 @@ export const standingsIn = <Features extends Kinds>(
     }
     accounts.set(account, { last, parts, unexplained })
   }
-  return { accounts, currencies: sight.currencies, questions }
+  return { accounts, currencies: sight.currencies, questions, apart }
 }
 
 /** What is in each account on a day. standingsIn() says what it needs */
@@ -343,7 +345,7 @@ export const balancesOn = <Features extends Kinds>(
   day: Day,
   labels: ReadonlyMap<EntryId, DeviceId>,
 ): Balances => {
-  const { accounts, ...rest } = standingsIn(merged, labels)
+  const { accounts, currencies, questions } = standingsIn(merged, labels)
   const balances = new Map<EntryId, Balance>()
   for (const [account, { last, parts, unexplained }] of accounts) {
     const { amount, held } = addUp(last.amount, parts, day)
@@ -354,5 +356,5 @@ export const balancesOn = <Features extends Kinds>(
       unexplained,
     })
   }
-  return { ...rest, accounts: balances }
+  return { accounts: balances, currencies, questions }
 }

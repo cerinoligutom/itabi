@@ -1,11 +1,15 @@
 import { standingsIn, type Standings } from './balances.ts'
 import type { DeviceId, EntryId } from './id.ts'
+import { isRecord } from './json.ts'
 import type { Kinds } from './kinds.ts'
 import type { Journal, Merged } from './merge.ts'
 
-type Plain = string | number | boolean | null | undefined | readonly Plain[] | Row
-/** Plain data, so that it can be stored and compared. An amount always stands beside its currency */
-export type Row = { readonly [part: string]: Plain }
+type Plain = string | number | boolean | null | readonly Plain[] | Row
+/**
+ * Plain data, so that it can be stored and compared. An amount always stands beside its currency. A part that is
+ * undefined is left out, and fillTables() refuses whatever else would come back from a store as something else.
+ */
+export type Row = { readonly [part: string]: Plain | undefined }
 type Rows = ReadonlyMap<string, Row>
 
 /** All that a table is filled from */
@@ -52,8 +56,6 @@ const currencies = ({ journal, standings }: Book) => {
 
 /** The expenses, incomes and transfers, as they stand now. One that only goes wrong together is in no sum */
 const entries = ({ journal, standings }: Book) => {
-  const apart = new Set<EntryId>()
-  for (const { asks, entry } of standings.questions) if (asks === 'apart') apart.add(entry)
   const rows = new Map<EntryId, Row>()
   for (const [id, one] of journal.entries) {
     const { kind, body } = one.now
@@ -64,7 +66,7 @@ const entries = ({ journal, standings }: Book) => {
       kind === 'transfer'
         ? { fee: body.fee && { amount: body.fee.amount } }
         : { category: undefined }
-    rows.set(id, { ...body, ...own, ...frameOf(one), kind, isApart: apart.has(id) })
+    rows.set(id, { ...body, ...own, ...frameOf(one), kind, isApart: standings.apart.has(id) })
   }
   return rows
 }
@@ -125,17 +127,36 @@ const TABLES = Object.entries({
   settings,
 } satisfies Record<string, Table['rows']>).map(([name, rows]): Table => ({ name, rows }))
 
-// Something that was stored has no parts that are undefined. So without them, a row stays equal to its stored copy
-const withoutGaps = (held: Plain): Plain => {
-  if (Array.isArray(held)) return held.map(withoutGaps)
-  if (typeof held !== 'object' || held === null) return held
-  const parts = Object.entries(held).filter(([, one]) => one !== undefined)
-  return Object.fromEntries(parts.map(([part, one]) => [part, withoutGaps(one)]))
+const isPlain = (held: unknown): held is Record<string, unknown> =>
+  isRecord(held) && [Object.prototype, null].includes(Object.getPrototypeOf(held))
+
+/**
+ * A copy of what a store gives back letter for letter. Anything else is refused and never turned into something
+ * that can be stored, because it comes from a mistake, and a row that changes on its way would be saved each time.
+ */
+const storable = (held: unknown, table: string): Plain => {
+  // This also visits the gaps in a list, which are then undefined
+  if (Array.isArray(held)) return Array.from(held, (one) => storable(one, table))
+  if (isPlain(held)) {
+    const parts = Object.entries(held).filter(([, one]) => one !== undefined)
+    return Object.fromEntries(parts.map(([part, one]) => [part, storable(one, table)]))
+  }
+  if (held === null || typeof held === 'boolean') return held
+  // Half a character, such as one part of an emoji cut in two, has no bytes of its own
+  if (typeof held === 'string' && held.isWellFormed()) return held
+  if (typeof held === 'number' && Number.isFinite(held) && !Object.is(held, -0)) return held
+  // No message says what was in it
+  throw new TypeError(`a row of ${table} holds something that cannot be stored as it is`)
 }
 
 /**
  * Fills every table from what merge() gave: those of the core, and those that the features bring. The order of
  * arrival has no say. standingsIn() says what `labels` needs.
+ *
+ * A feature is left out by not bringing its tables. The same merged book then gives the same tables of the core,
+ * without exception. That is no promise about an app that does not know the kinds of a feature, and so merges
+ * another book: what names such a kind in `must` is missing there and in no sum, as section 4 of decision 0001
+ * has it. So readEntry() and merge() get the kinds of every feature, also of one that brings no tables.
  */
 export const fillTables = <Features extends Kinds>(
   merged: Journal<Features>,
@@ -149,7 +170,7 @@ export const fillTables = <Features extends Kinds>(
     if (filled.has(name)) throw new TypeError(`two tables have the name ${name}`)
     filled.set(
       name,
-      new Map(Array.from(rows(book), ([key, row]) => [key, withoutGaps(row) as Row])),
+      new Map(Array.from(rows(book), ([key, row]) => [key, storable(row, name) as Row])),
     )
   }
   return filled

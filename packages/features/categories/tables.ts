@@ -92,11 +92,15 @@ const tree = ({ journal }: Book<Kinds>) => {
   return rows
 }
 
-/** In which category an entry counts, or the fee of a transfer. One without a row counts in none */
-const entries = ({ journal }: Book<Kinds>) => {
+/**
+ * In which category an entry counts, or the fee of a transfer. One without a row counts in none, and neither does
+ * what was taken out or only goes wrong together, because that is in no sum at all
+ */
+const entries = ({ journal, standings }: Book<Kinds>) => {
   const places = placesIn(journal)
   const rows = new Map<EntryId, Row>()
-  for (const [id, { now }] of journal.entries) {
+  for (const [id, { isThere, now }] of journal.entries) {
+    if (!isThere || standings.apart.has(id)) continue
     const { kind, body } = now
     if (kind !== 'expense' && kind !== 'income' && kind !== 'transfer') continue
     const named = kind === 'transfer' ? body.fee?.category : body.category
