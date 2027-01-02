@@ -40,6 +40,35 @@ export const add = (a: Money, b: Money): Money => {
   return money(one.minor + other.minor, one.currency)
 }
 
+/** In place of a number beyond the exact range, which is never shown, not even rounded */
+export const TOO_LARGE = 'too large'
+export type Sum = Money | typeof TOO_LARGE
+
+/** What was added up without a limit, if the result itself is in the exact range */
+export const exact = (minor: bigint, currency: Currency['id']): Sum =>
+  // Rounding never brings a number back into the range
+  Number.isSafeInteger(Number(minor)) ? money(Number(minor), currency) : TOO_LARGE
+
+/**
+ * A total of balances, unexplained parts and amounts in one currency. It is too large if its result is, or if one
+ * of them is. Hand in each by itself and never the total of a smaller group, because that one passes nothing on.
+ */
+export const total = (sums: Iterable<Sum>, currency: Currency['id']): Sum => {
+  let minor = 0n
+  let isTooLarge = false
+  for (const sum of sums) {
+    // The rest is checked all the same, so that the order has no say in what is refused
+    if (sum === TOO_LARGE) {
+      isTooLarge = true
+      continue
+    }
+    const one = checked(sum)
+    if (one.currency !== currency) throw new TypeError('amounts of two currencies')
+    minor += BigInt(one.minor)
+  }
+  return isTooLarge ? TOO_LARGE : exact(minor, currency)
+}
+
 /**
  * Splits an amount by shares, such as [1, 1, 1] for three equal parts. The parts add up to the amount.
  * Each part is first cut down to a whole unit. The units left over go one each to the parts that lost

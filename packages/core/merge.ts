@@ -9,7 +9,8 @@ type Body<Kind extends Entry['kind']> = Extract<Entry, { kind: Kind }>['body']
 /** Those of one kind that count, in their order */
 type Some<Kind extends Entry['kind']> = { id: EntryId; body: Body<Kind> }[]
 
-const listed = <Key, One>(lists: Map<Key, One[]>, key: Key): One[] => {
+/** The list under a key, which begins empty */
+export const listed = <Key, One>(lists: Map<Key, One[]>, key: Key): One[] => {
   const found = lists.get(key) ?? []
   if (found.length === 0) lists.set(key, found)
   return found

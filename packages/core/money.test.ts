@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 
-import { add, currency, money, split, type Money } from './money.ts'
+import { add, currency, money, split, TOO_LARGE, total as totalOf, type Money } from './money.ts'
 import { changing } from './testing/changing.ts'
 
 const MAX = Number.MAX_SAFE_INTEGER
@@ -113,6 +113,45 @@ describe('adding', () => {
     const inexact = { minor: MAX + 1, currency: 'php' }
     expect(() => add(money(-1, 'php'), inexact)).toThrow(RangeError)
     expect(() => add(inexact, money(-1, 'php'))).toThrow(RangeError)
+  })
+})
+
+describe('a total', () => {
+  const sums = (...list: number[]) => list.map((one) => money(one, 'php'))
+
+  test('goes by its exact result, and not by what came up on the way', async () => {
+    expect(totalOf(sums(MAX, MAX, 1, -MAX, -MAX), 'php')).toEqual(money(1, 'php'))
+    expect(totalOf([], 'php')).toEqual(money(0, 'php'))
+    await fc.assert(
+      fc.property(fc.array(minor, { maxLength: 9 }), (list) => {
+        const all = list.reduce((sum, one) => sum + BigInt(one), 0n)
+        const fits = all <= BigInt(MAX) && all >= -BigInt(MAX)
+        expect(totalOf(sums(...list), 'php')).toEqual(fits ? money(Number(all), 'php') : TOO_LARGE)
+      }),
+    )
+  })
+
+  test('is too large one unit beyond the range, or with a part that is', () => {
+    expect(totalOf(sums(MAX - 1, 1), 'php')).toEqual(money(MAX, 'php'))
+    expect(totalOf(sums(MAX, 1), 'php')).toBe(TOO_LARGE)
+    expect(totalOf(sums(-MAX, -1), 'php')).toBe(TOO_LARGE)
+    expect(totalOf([TOO_LARGE, ...sums(1)], 'php')).toBe(TOO_LARGE)
+    expect(totalOf([...sums(1), TOO_LARGE], 'php')).toBe(TOO_LARGE)
+  })
+
+  test('is never of two currencies, and never of half a unit, wherever that stands', () => {
+    const fine = money(1, 'php')
+    const wrong = [
+      [money(1, 'jpy'), TypeError],
+      [{ minor: 0.5, currency: 'php' }, RangeError],
+      [{ minor: MAX + 1, currency: 'php' }, RangeError],
+    ] as const
+    for (const [one, error] of wrong) {
+      for (const other of [fine, TOO_LARGE] as const) {
+        expect(() => totalOf([one, other], 'php')).toThrow(error)
+        expect(() => totalOf([other, one], 'php')).toThrow(error)
+      }
+    }
   })
 })
 
