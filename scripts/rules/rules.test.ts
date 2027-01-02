@@ -170,6 +170,24 @@ describe('code that breaks a rule is refused', () => {
         'packages/server/a.ts': "export { default } from '../parts/sync/a.ts'\n",
       },
     ],
+    [
+      'the same, by way of a hidden folder',
+      'boundaries',
+      'one-door-to-locks',
+      {
+        '.hidden/a.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from '../../.hidden/a.ts'\n",
+      },
+    ],
+    [
+      'the same, by way of a test, which may take it',
+      'boundaries',
+      'no-tests-in-code',
+      {
+        'packages/server/a.test.ts': "export { default } from 'libsodium-wrappers-sumo'\n",
+        'packages/server/a.ts': "export { default } from './a.test.ts'\n",
+      },
+    ],
   ])('%s', (_, check, says, files) => {
     const [command, args] = CHECKS[check]
     const result = trial(files).run(command, [...args])
@@ -226,6 +244,16 @@ describe('nothing in the packages escapes the check of types', () => {
           'packages/parts/encryption/index.ts',
           'utf8',
         ).replace('type Preview = ', 'type Preview = { readonly entry?: Entry } & '),
+      },
+    ],
+    [
+      'the file that the server may use hands on the library that unlocks',
+      ['packages/parts/encryption/fingerprint.test.ts('],
+      {
+        'packages/parts/encryption/fingerprint.ts': `${readFileSync(
+          'packages/parts/encryption/fingerprint.ts',
+          'utf8',
+        )}\nexport { default as helper } from 'libsodium-wrappers-sumo'\n`,
       },
     ],
     [

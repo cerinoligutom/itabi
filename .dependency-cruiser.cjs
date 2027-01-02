@@ -68,6 +68,13 @@ module.exports = {
       to: { path: 'libsodium' },
     },
     {
+      name: 'no-tests-in-code',
+      comment: 'A test may use more than the code may, so the code would get that by way of it',
+      severity: 'error',
+      from: { pathNot: TESTS },
+      to: { path: TESTS },
+    },
+    {
       name: 'one-door-to-services',
       comment: 'Outside services are reached through packages/server/services/index.ts',
       severity: 'error',
@@ -79,7 +86,5 @@ module.exports = {
     doNotFollow: { path: 'node_modules' },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: 'tsconfig.base.json' },
-    // Folders that a tool makes, such as .nuxt. Not “..”, which is a way out of the repository
-    exclude: { path: '^\\.[^.]' },
   },
 }

@@ -8,11 +8,18 @@ export const PAGE = 50
 
 const hex = (length: number) => z.string().regex(new RegExp(`^[a-f0-9]{${length}}$`))
 const id = hex(32)
-const bytes = z.custom<Uint8Array>((held) => held instanceof Uint8Array)
+const place = z
+  .int()
+  .min(0)
+  .refine((number) => !Object.is(number, -0))
+/** A copy, and every check after it looks at the copy. Whoever sent the bytes may use theirs again, or change their size */
+const bytes = z
+  .custom<Uint8Array>((held) => held instanceof Uint8Array)
+  .transform((held): Uint8Array => new Uint8Array(held))
 
 const note = z.strictObject({
   sender: id,
-  place: z.int().min(0),
+  place,
   print: hex(64),
   signature: hex(128),
 })
@@ -47,17 +54,27 @@ export class Refused extends Error {
   }
 }
 
+/** Undefined if it is not in order. What goes wrong on the way, such as in a getter, can hold anything, so it stays in here */
+const take = (batch: readonly unknown[], at: number) => {
+  try {
+    return entry.safeParse(batch[at]).data
+  } catch {
+    return undefined
+  }
+}
+
+/** What is written later is what comes out of here, and nothing that the caller still holds */
 export const check = (book: string, batch: readonly unknown[]): Sent[] => {
-  if (batch.length < 1 || batch.length > PAGE) throw new Refused('batch')
-  return batch.map((one) => {
-    const { data } = entry.safeParse(one)
+  if (!Array.isArray(batch) || batch.length < 1 || batch.length > PAGE) throw new Refused('batch')
+  // By number, because “map” passes over a hole
+  return Array.from({ length: batch.length }, (_, at) => {
+    const data = take(batch, at)
     if (data?.label.book !== book) throw new Refused('label')
     if (data.locked.length > LARGEST) throw new Refused('large')
     return data
   })
 }
 
-export const checkPlace = (book: unknown, place: unknown) => {
-  if (!id.safeParse(book).success || !z.int().min(0).safeParse(place).success)
-    throw new Refused('place')
+export const checkPlace = (book: unknown, from: unknown) => {
+  if (!id.safeParse(book).success || !place.safeParse(from).success) throw new Refused('place')
 }

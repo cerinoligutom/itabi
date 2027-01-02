@@ -2,9 +2,8 @@
 import { join } from 'node:path'
 
 import { and, asc, eq, gt, inArray, max } from 'drizzle-orm'
-import { drizzle, type NodePgQueryResultHKT } from 'drizzle-orm/node-postgres'
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import type { PgDatabase } from 'drizzle-orm/pg-core'
 import type { Pool } from 'pg'
 
 import { fingerprint, ready, START } from '../../parts/encryption/fingerprint.ts'
@@ -26,22 +25,18 @@ const label = {
 const { place, print, form, nonce, locked, note } = entries
 const placed = { place, print, form, nonce, locked, note, label }
 
-/** Brings the tables up to date */
-export const prepare = (pool: Pool) =>
-  migrate(drizzle(pool), { migrationsFolder: join(import.meta.dirname, 'migrations') })
-
 /**
- * A transaction on a connection of its own, which always goes back. Drizzle keeps it for good if it breaks as the transaction begins.
+ * For whatever holds a transaction: a connection of its own, which always goes back. Drizzle keeps it for good if it breaks as the transaction begins.
  * After an error the pool closes it, so a transaction that is still open never holds up the next writer
  */
-const alone = async <T>(pool: Pool, run: (tx: PgDatabase<NodePgQueryResultHKT>) => Promise<T>) => {
+const alone = async <T>(pool: Pool, run: (db: NodePgDatabase) => Promise<T>) => {
   const client = await pool.connect()
   // Without this, a connection that breaks stops the whole server. Whoever waits for an answer hears of it anyway
   const ignore = () => {}
   client.on('error', ignore)
   let failed = true
   try {
-    const done = await drizzle(client).transaction(run)
+    const done = await run(drizzle(client))
     client.off('error', ignore)
     failed = false
     return done
@@ -49,6 +44,10 @@ const alone = async <T>(pool: Pool, run: (tx: PgDatabase<NodePgQueryResultHKT>) 
     client.release(failed)
   }
 }
+
+/** Brings the tables up to date */
+export const prepare = (pool: Pool) =>
+  alone(pool, (db) => migrate(db, { migrationsFolder: join(import.meta.dirname, 'migrations') }))
 
 export const openList = async (pool: Pool) => {
   await ready()
@@ -60,51 +59,53 @@ export const openList = async (pool: Pool) => {
      */
     add: async (book: string, batch: readonly unknown[]): Promise<number[]> => {
       const sent = check(book, batch)
-      return alone(pool, async (tx) => {
-        await tx.insert(books).values({ id: book }).onConflictDoNothing()
-        // One writer per book: the next one waits here until this one is done. Otherwise a reader could pass a place that is filled later
-        const [end] = await tx.select().from(books).where(eq(books.id, book)).for('update')
-        let { place, print } = end!
+      return alone(pool, (own) =>
+        own.transaction(async (tx) => {
+          await tx.insert(books).values({ id: book }).onConflictDoNothing()
+          // One writer per book: the next one waits here until this one is done. Otherwise a reader could pass a place that is filled later
+          const [end] = await tx.select().from(books).where(eq(books.id, book)).for('update')
+          let { place, print } = end!
 
-        const ids = sent.map((one) => one.label.id)
-        const found = await tx
-          .select({ ...label, place: entries.place })
-          .from(entries)
-          .where(and(eq(entries.book, book), inArray(entries.id, ids)))
-        const known = new Map(found.map((one) => [one.id, one]))
-        const series = sent.map((one) => one.label.series)
-        const ends = await tx
-          .select({ series: entries.series, number: max(entries.number) })
-          .from(entries)
-          .where(and(eq(entries.book, book), inArray(entries.series, series)))
-          .groupBy(entries.series)
-        const last = new Map(ends.map((one) => [one.series, one.number ?? 0]))
+          const ids = sent.map((one) => one.label.id)
+          const found = await tx
+            .select({ ...label, place: entries.place })
+            .from(entries)
+            .where(and(eq(entries.book, book), inArray(entries.id, ids)))
+          const known = new Map(found.map((one) => [one.id, one]))
+          const series = sent.map((one) => one.label.series)
+          const ends = await tx
+            .select({ series: entries.series, number: max(entries.number) })
+            .from(entries)
+            .where(and(eq(entries.book, book), inArray(entries.series, series)))
+            .groupBy(entries.series)
+          const last = new Map(ends.map((one) => [one.series, one.number ?? 0]))
 
-        const fresh: (typeof entries.$inferInsert)[] = []
-        const places = sent.map(({ label: now, ...rest }) => {
-          const had = known.get(now.id)
-          if (had) {
-            // The key is left out, as in the fingerprint
-            const same =
-              had.device === now.device && had.series === now.series && had.number === now.number
-            if (!same) throw new Refused('differs')
-            return had.place
+          const fresh: (typeof entries.$inferInsert)[] = []
+          const places = sent.map(({ label: now, ...rest }) => {
+            const had = known.get(now.id)
+            if (had) {
+              // The key is left out, as in the fingerprint
+              const same =
+                had.device === now.device && had.series === now.series && had.number === now.number
+              if (!same) throw new Refused('differs')
+              return had.place
+            }
+            // A number that is taken, or one that leaves a gap
+            if (now.number !== (last.get(now.series) ?? 0) + 1) throw new Refused('differs')
+            place++
+            print = fingerprint(print, now)
+            last.set(now.series, now.number)
+            known.set(now.id, { ...now, place })
+            fresh.push({ ...now, ...rest, place, print })
+            return place
+          })
+          if (fresh.length) {
+            await tx.insert(entries).values(fresh)
+            await tx.update(books).set({ place, print }).where(eq(books.id, book))
           }
-          // A number that is taken, or one that leaves a gap
-          if (now.number !== (last.get(now.series) ?? 0) + 1) throw new Refused('differs')
-          place++
-          print = fingerprint(print, now)
-          last.set(now.series, now.number)
-          known.set(now.id, { ...now, place })
-          fresh.push({ ...now, ...rest, place, print })
-          return place
-        })
-        if (fresh.length) {
-          await tx.insert(entries).values(fresh)
-          await tx.update(books).set({ place, print }).where(eq(books.id, book))
-        }
-        return places
-      })
+          return places
+        }),
+      )
     },
 
     /** What comes after a place, in order. A full page means that there may be more */

@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { EventEmitter, once } from 'node:events'
+import { readFileSync } from 'node:fs'
 
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -10,7 +12,7 @@ import { forWeb } from '../../parts/encryption/index.ts'
 import vectors from '../../parts/encryption/vectors/section-8.json' with { type: 'json' }
 import { testDatabase } from '../testing/database.ts'
 import { openList, prepare, Refused, type Placed, type Sent } from './index.ts'
-import snapshot from './migrations/meta/0000_snapshot.json' with { type: 'json' }
+import journal from './migrations/meta/_journal.json' with { type: 'json' }
 import * as tables from './tables.ts'
 
 let server: Awaited<ReturnType<typeof testDatabase>>
@@ -155,8 +157,7 @@ describe('sending again', () => {
 
 describe('a request that is cut off', () => {
   /** A list on one single connection, which breaks before or after the statement with that number. “unsent”: it stays open, and that one never leaves */
-  const cutting = async (at?: number, moment?: string) => {
-    const { options } = server.pool
+  const cutting = async (at?: number, moment?: string, { options } = server.pool) => {
     const pool = new pg.Pool({ ...options, password: options.password, max: 1 })
     onTestFinished(() => pool.end())
     const statements: string[] = []
@@ -181,7 +182,7 @@ describe('a request that is cut off', () => {
       }
       client.query = asks as unknown as typeof client.query
     })
-    return { cutOff: await openList(pool), statements }
+    return { cutOff: await openList(pool), statements, pool }
   }
 
   test('adding takes eight statements, and the last one is the commit', async () => {
@@ -216,6 +217,22 @@ describe('a request that is cut off', () => {
     },
   )
 
+  test.each([
+    ['before', 'begin', 4],
+    ['before', 'commit', 10],
+    ['after', 'commit', 10],
+  ])('making the tables, cut off %s the %s, can be tried again', async (moment, statement, at) => {
+    const { pool, close } = await testDatabase()
+    onTestFinished(close)
+    const { pool: one, cutOff, statements } = await cutting(at, moment, pool)
+    await expect(prepare(one)).rejects.toThrow()
+    expect(statements[at - 1]).toBe(statement)
+    // On the same pool, which has one connection only
+    await prepare(one)
+    const book = id()
+    expect(await cutOff.add(book, [writer(book)()])).toEqual([1])
+  })
+
   test('a transaction that could not be taken back does not hold up the next writer', async () => {
     const book = id()
     const next = writer(book)
@@ -233,10 +250,32 @@ describe('what is refused changes nothing', () => {
   const next = writer(book)
   const good = next()
   const strange = (changed: object): unknown => ({ ...good, ...changed })
+  const fail = () => {
+    throw new Error('sentinel')
+  }
   const cases: [string, string, unknown[]][] = [
     ['nothing at all', 'batch', []],
     ['more than 50', 'batch', some(51, writer(book))],
+    ['no list', 'batch', null as unknown as unknown[]],
     ['no entry', 'label', [undefined]],
+    ['a hole', 'label', Array(1)],
+    ['a hole behind a good one', 'label', Object.assign(Array(2), [good])],
+    ...(['label', 'nonce', 'locked', 'note'] as const).map((part): (typeof cases)[number] => [
+      `an error while reading “${part}”`,
+      'label',
+      [Object.defineProperty({ ...good }, part, { enumerable: true, get: fail })],
+    ]),
+    ['an error while reading the book', 'label', [label(good, { book: { toString: fail } })]],
+    [
+      'an error inside the label',
+      'label',
+      [
+        strange({
+          label: Object.defineProperty({ ...good.label }, 'id', { enumerable: true, get: fail }),
+        }),
+      ],
+    ],
+    ['bytes that are none', 'label', [strange({ locked: Object.create(Uint8Array.prototype) })]],
     ['another book', 'label', [label(good, { book: id() })]],
     ['another book behind a good one', 'label', [good, label(next(), { book: id() })]],
     ...['book', 'id', 'device', 'series', 'key'].flatMap((part): typeof cases => [
@@ -259,6 +298,7 @@ describe('what is refused changes nothing', () => {
     ['a note that is left out without a word', 'label', [strange({ note: undefined })]],
     ['a note without a signature', 'label', [strange({ note: { ...good.note, signature: '' } })]],
     ['a note with a place below 0', 'label', [strange({ note: { ...good.note, place: -1 } })]],
+    ['a note with a place of -0', 'label', [strange({ note: { ...good.note, place: -0 } })]],
     ['one byte more than 256 KiB', 'large', [strange({ locked: new Uint8Array(262_145) })]],
     ['a number that leaves a gap', 'differs', [label(good, { number: 2 })]],
     ['a good one before a bad one', 'differs', [good, label(next(), { number: 3 })]],
@@ -291,13 +331,77 @@ describe('what is refused changes nothing', () => {
     expect(read!.locked).toEqual(locked)
   })
 
-  test.each([-1, 0.5, 2 ** 53, NaN, '1', undefined])('reading from place %s', async (from) => {
+  test.each([-1, -0, 0.5, 2 ** 53, NaN, '1', undefined])('reading from place %s', async (from) => {
     await expect(list.after(book, from as number)).rejects.toEqual(refused('place'))
     await expect(list.print(book, from as number)).rejects.toEqual(refused('place'))
   })
   test.each(['', 'a', `${'a'.repeat(31)}\0`])('reading a book called %j', async (name) => {
     await expect(list.after(name, 0)).rejects.toEqual(refused('place'))
     await expect(list.print(name, 0)).rejects.toEqual(refused('place'))
+  })
+})
+
+describe('bytes that the caller uses again', () => {
+  /** What a device locks, in memory that can change its size */
+  const own = async () => {
+    const lock = await forWeb()
+    const key = { book: id(), ...vectors.ring.books[0]!.keys[0]! }
+    const signer = { person: id(), as: 'person', seed: vectors.phoneSeed } as const
+    const named = { ...writer(key.book)().label, key: key.id }
+    const text = JSON.parse(vectors.entries[0]!.text)
+    const made = lock.lock(key, { ...named, device: text.by }, signer, text, {})
+    const sent = { label: { ...named, device: text.by }, ...made, note: null }
+    const opens = (read: Placed) => lock.open(key, read.label, read, {}).reading.text
+    return { book: key.book, sent, opens }
+  }
+
+  test.each<[string, (bytes: Uint8Array<ArrayBuffer>) => void]>([
+    ['emptied', (bytes) => bytes.fill(0)],
+    ['made longer', ({ buffer }) => buffer.resize(300_000)],
+    ['made shorter', ({ buffer }) => buffer.resize(1)],
+  ])('%s right after the call, they are kept as they were', async (_, change) => {
+    const { book, sent, opens } = await own()
+    const mine = (bytes: Uint8Array) => {
+      const held = new Uint8Array(new ArrayBuffer(bytes.length, { maxByteLength: 300_000 }))
+      held.set(bytes)
+      return held
+    }
+    const [nonce, locked] = [mine(sent.nonce), mine(sent.locked)]
+    const adding = list.add(book, [{ ...sent, nonce, locked }])
+    change(nonce)
+    change(locked)
+    expect(await adding).toEqual([1])
+    // And the clean one, sent again
+    expect(await list.add(book, [sent])).toEqual([1])
+    const read = await all(book)
+    expect(read).toMatchObject([sent])
+    expect(opens(read[0]!)).toBe(vectors.entries[0]!.text)
+  })
+
+  test('a label and a list that change after the call change nothing either', async () => {
+    const book = id()
+    const next = writer(book)
+    const sent = some(3, next)
+    const held = structuredClone(sent)
+    const adding = list.add(book, held)
+    Object.assign(held[0]!.label, { id: 'changed', number: 9 })
+    Object.assign(held[1]!.note!, { place: -1, text: 'readable' })
+    held.length = 2
+    expect(await adding).toEqual([1, 2, 3])
+    expect(await all(book)).toMatchObject(sent)
+  })
+
+  test('one that grows while it is read is measured as it is written', async () => {
+    const book = id()
+    const buffer = new ArrayBuffer(262_144, { maxByteLength: 262_145 })
+    const entry = { ...writer(book)(), locked: new Uint8Array(buffer) }
+    // “note” is read after the bytes
+    const grows = Object.defineProperty({ ...entry }, 'note', {
+      enumerable: true,
+      get: () => (buffer.resize(262_145), null),
+    })
+    expect(await list.add(book, [grows])).toEqual([1])
+    expect((await all(book))[0]!.locked).toHaveLength(262_144)
   })
 })
 
@@ -346,7 +450,10 @@ describe('the fingerprint', () => {
 describe('eight writers and one reader', () => {
   /** Reads on all the time while eight devices add 400 each, and gives how many it never saw */
   const race = async (
-    start: (pool: pg.Pool) => Promise<(book: string, entry: Sent) => Promise<unknown>>,
+    start: (
+      pool: pg.Pool,
+      passed: (place: number) => Promise<void>,
+    ) => Promise<(book: string, entry: Sent) => Promise<unknown>>,
   ) => {
     const { pool, close } = await testDatabase()
     onTestFinished(close)
@@ -357,19 +464,26 @@ describe('eight writers and one reader', () => {
         'begin if new.place % 10 = 0 then perform pg_sleep(0.001); end if; return null; end';
       create constraint trigger slow after insert on entries
         deferrable initially deferred for each row execute function slow()`)
-    const add = await start(pool)
+    let place = 0
+    const reader = new EventEmitter()
+    /** Until the reader is past that place. It never goes back */
+    const passed = async (one: number) => {
+      while (place <= one) await once(reader, 'moved')
+    }
+    const add = await start(pool, passed)
     const from = await openList(pool)
     const book = id()
     const seen = new Set<string>()
     let writing = true
     const read = async () => {
-      for (let place = 0; ;) {
+      for (;;) {
         const last = !writing
         const page = await from.after(book, place)
         for (const entry of page) {
           seen.add(entry.label.id)
           place = entry.place
         }
+        reader.emit('moved')
         if (last && !page.length) return
       }
     }
@@ -381,7 +495,8 @@ describe('eight writers and one reader', () => {
     const written = Promise.allSettled(Array.from({ length: 8 }, write))
     const ran = await Promise.all([
       written.finally(() => (writing = false)),
-      Promise.allSettled([read()]),
+      // If it fails, nobody waits for it any longer
+      Promise.allSettled([read().finally(() => ((place = Infinity), reader.emit('moved')))]),
     ])
     expect(ran.flat().filter(({ status }) => status === 'rejected')).toEqual([])
     return { missed: 3200 - seen.size, read: await all(book, from) }
@@ -399,9 +514,9 @@ describe('eight writers and one reader', () => {
     expect(read.map(({ print }) => print)).toEqual(prints(read))
   }, 60_000)
 
-  // The same
-  test('without the lock, the same reader misses some', async () => {
-    const { missed } = await race(async (pool) => {
+  // As long
+  test('without the lock, the same reader misses every place that is filled after it has passed', async () => {
+    const { missed } = await race(async (pool, passed) => {
       await pool.query('create sequence places')
       return async (book, { label, note, ...rest }) => {
         const client = await pool.connect()
@@ -411,17 +526,28 @@ describe('eight writers and one reader', () => {
             const { rows } = await client.query("select nextval('places')::int as place")
             const { place } = rows[0]
             await tx.insert(tables.entries).values({ ...label, ...rest, note, place, print: '' })
+            // Time plays no part: 300 of them wait for the reader. The last 200 do not, so somebody always goes on
+            if (place % 10 === 0 && place <= 3000) await passed(place)
           })
         } finally {
           client.release()
         }
       }
     })
-    expect(missed).toBeGreaterThan(0)
+    expect(missed).toBeGreaterThanOrEqual(300)
   }, 60_000)
 })
 
-test('the migrations make the tables as the code has them', async () => {
-  const now = generateDrizzleJson(tables, snapshot.id)
-  expect(await generateMigration(snapshot as unknown as typeof now, now)).toEqual([])
+test('the migrations are what drizzle-kit makes of the tables, to the letter', async () => {
+  const folder = 'packages/server/list/migrations'
+  let before = generateDrizzleJson({})
+  for (const { idx, tag } of journal.entries) {
+    const meta = `${folder}/meta/${String(idx).padStart(4, '0')}_snapshot.json`
+    const after = JSON.parse(readFileSync(meta, 'utf8'))
+    const held = readFileSync(`${folder}/${tag}.sql`, 'utf8').split('--> statement-breakpoint')
+    const made = await generateMigration(before, after)
+    expect(held.map((one) => one.trim())).toEqual(made.map((one) => one.trim()))
+    before = after
+  }
+  expect(await generateMigration(before, generateDrizzleJson(tables, before.id))).toEqual([])
 })

@@ -2,17 +2,17 @@ import s from 'libsodium-wrappers-sumo'
 
 import { readEntry, writeEntry, type Random } from '../../core/index.ts'
 import { canonical } from '../../core/json.ts'
-import { fields, fingerprint, hex, id, number, requireValid } from './fingerprint.ts'
+import {
+  attempt,
+  fields,
+  fingerprint,
+  hex,
+  id,
+  number,
+  ready,
+  requireValid,
+} from './fingerprint.ts'
 import type { Current, Encryption, Keys, Label, Password, Ring, Seen, Settings } from './index.ts'
-
-// No details from the library, a parser or the caller cross this boundary.
-function attempt<T>(run: () => T): T {
-  try {
-    return run()
-  } catch {
-    throw Error('encryption failed')
-  }
-}
 
 const key = (v: string) => s.from_hex(hex(v))
 const pair = (seed: string) => s.crypto_sign_seed_keypair(key(seed))
@@ -144,11 +144,7 @@ function lockLine(current: Current, l: Label) {
 }
 
 async function encryption(random: Random): Promise<Encryption> {
-  try {
-    await s.ready
-  } catch {
-    throw Error('encryption failed')
-  }
+  await ready()
   const fresh = (length: number) => {
     const b = random(length)
     requireValid(b instanceof Uint8Array && b.length === length)
@@ -277,7 +273,7 @@ async function encryption(random: Random): Promise<Encryption> {
             }),
         }
       }),
-    fingerprint: (before, l) => attempt(() => fingerprint(before, l)),
+    fingerprint,
     signNote: (l, n, seed) =>
       attempt(() => s.crypto_sign_detached(note(l, n), pair(seed).privateKey, 'hex')),
     checkNote: (l, n, sig, pub) =>
