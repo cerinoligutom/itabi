@@ -47,9 +47,10 @@ const BASE: Record<string, string> = {
   [SAFE]: write('account', { balance: money(5, YEN), name: 'Safe', type: 'hand' }, 5),
   [CAKES]: write('made/group', { for: 'spending', name: 'Cakes' }, 6),
 }
-const readOne = (text: string) => readEntry(text, features)
-const check = (texts: readonly (readonly [string, string])[], read = readOne) => {
-  const readings = new Map(texts.map(([one, text]) => [one as EntryId, read(text)] as const))
+const check = (texts: readonly (readonly [string, string])[]) => {
+  const readings = new Map(
+    texts.map(([one, text]) => [one as EntryId, readEntry(text, features)] as const),
+  )
   return checkBook(readings, BOOK, features) as Map<string, Checked<typeof features>>
 }
 /** What one entry is in a book with the base and with others. Undefined takes one out of it */
@@ -769,16 +770,7 @@ describe('any order of arrival', () => {
     })
     .map((others) => Object.entries({ ...BASE, ...others }))
 
-  /** Nothing in it can change any more, so no check can leave something behind for the next one */
-  const frozen = <Held>(held: Held): Held => {
-    if (typeof held === 'object' && held !== null) Object.values(held).forEach(frozen)
-    return Object.freeze(held)
-  }
-
   test('gives the same answer for every entry', SLOW, async () => {
-    // The same in every book, so they are read once. All others are read afresh for each order
-    const same = new Map(Object.values(BASE).map((text) => [text, frozen(readOne(text))]))
-    const read = (text: string) => same.get(text) ?? readOne(text)
     const orders = book.chain((all) =>
       fc.tuple(
         fc.shuffledSubarray(all, { minLength: all.length }),
@@ -787,7 +779,7 @@ describe('any order of arrival', () => {
     )
     await fc.assert(
       fc.property(orders, ([first, second]) => {
-        const [a, b] = [check(first, read), check(second, read)]
+        const [a, b] = [check(first), check(second)]
         expect(a.size).toBe(first.length)
         for (const [key] of first) expect(a.get(key)).toEqual(b.get(key))
       }),
