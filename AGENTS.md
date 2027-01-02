@@ -81,7 +81,7 @@ A mistake here loses someone's data or shows it to others. A change needs a test
 | `pnpm check`                     | Everything that GitHub checks. Run it before you say that you are done |
 | `pnpm test path/to/file.test.ts` | One file of tests                                                      |
 | `pnpm format`                    | Tidies every file                                                      |
-| `node scripts/worktree/setup.ts` | Installs, and gives this worktree its ports in `.env.worktree`         |
+| `node scripts/worktree/setup.ts` | Installs, sets ports in `.env.worktree` and starts a test database     |
 
 ## Commits and pull requests
 

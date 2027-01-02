@@ -49,7 +49,7 @@ Add this folder as a project, then set these five:
 | Let coordinators approve worker permissions | Off                       | A permission stays your answer                                                                              |
 | Keep computer awake                         | Agent                     | It stays on while something runs                                                                            |
 
-Orca asks once before it runs the set-up in `orca.yaml`. Say yes: it installs the packages, picks ports and makes a small database in Docker. Without Docker running, everything but the tests of the server works.
+Orca asks once before it runs the set-up in `orca.yaml`. Say yes: it installs the packages, picks ports and makes a small database in Docker. Without Docker, the set-up still finishes. The tests that need Docker fail, including two set-up tests, so `pnpm check` fails too.
 
 If `env | grep ANTHROPIC` prints an address or a key, Claude Code uses that instead of your plan. Take it out of the shell that Orca starts.
 

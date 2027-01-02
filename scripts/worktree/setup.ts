@@ -30,6 +30,6 @@ console.log(`\n${name} is ready:\n${ports?.join('\n')}`)
 // Only the tests of the server need the database, so the set-up ends well without it
 await startDatabase(here).catch((error: Error) => {
   console.warn(
-    `BUT IT HAS NO DATABASE, so the tests of the server fail. Is Docker running?\n${error.message}`,
+    `BUT IT HAS NO DATABASE. Is Docker running? The tests that need Docker fail, including two set-up tests, so pnpm check fails too.\n${error.message}`,
   )
 })
