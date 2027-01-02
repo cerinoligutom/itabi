@@ -2,9 +2,10 @@ import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 
+import type { Checked } from './book.ts'
 import { readEntry } from './entry.ts'
 import type { BookId, EntryId } from './id.ts'
-import { merge, setterOf } from './merge.ts'
+import { merge, removedIn, setterOf } from './merge.ts'
 import { entryOf, kind, oneOf, text } from './shapes.ts'
 import { madeUpId, madeUpText as write } from './testing/made-up.ts'
 import { TEN } from './testing/ten.ts'
@@ -407,6 +408,11 @@ describe('a double', () => {
     ['stays if the other never arrived', 'A', [A!, ['x', double('A', 'B', 20)]]],
     ['stays if the other is no purchase', 'A', [A!, ['x', double('A', 'cash', 20)]]],
     [
+      'stays if the other cannot be right',
+      'A',
+      [A!, ['B', spend(11, { amount: money(-1) })], ['x', double('A', 'B', 20)]],
+    ],
+    [
       'is there again if the removal is taken out',
       'A B',
       [A!, B!, ['x', double('A', 'B', 20)], ['y', remove(['x'], 21)]],
@@ -473,6 +479,182 @@ describe('a double', () => {
         expect(left(texts, names.join(' '))).not.toBe('')
       }),
     )
+  })
+})
+
+// GitHub's computers took more than six times as long as a Mac for these, and that differs from run to run
+const SLOW = { timeout: 60_000 }
+
+describe('many doubles', () => {
+  /**
+   * The slow way, as rules 3 and 4 of decision 0001 say it: for each double, in the order, every way is looked at
+   * again. Without the doubles, removedIn() says what was taken out before the first of them.
+   */
+  const slowly = (checked: ReadonlyMap<EntryId, Checked>) => {
+    const doubles = new Map<EntryId, { of: EntryId; saw: EntryId[]; stays: EntryId }>()
+    const putbacks: [EntryId, EntryId][] = []
+    for (const [name, one] of checked) {
+      if (one.state !== 'counts') continue
+      const { kind: what, body } = one.entry
+      if (what === 'putback') putbacks.push([name, body.of])
+      if (what === 'remove' && body.stays) doubles.set(name, { ...body, stays: body.stays })
+    }
+    const before = removedIn(new Map([...checked].filter(([name]) => !doubles.has(name))))
+    const out = new Set(before.out)
+    const by = new Map([...before.by].map(([name, removals]) => [name, [...removals]]))
+    /** All that stay for one, by any way */
+    const leftFor = (name: EntryId, passed: EntryId[] = []): EntryId[] => {
+      const one = checked.get(name)
+      const isLog = one?.state === 'counts' && ['expense', 'income'].includes(one.entry.kind)
+      if (!isLog || passed.includes(name)) return []
+      if (!out.has(name)) return [name]
+      const ways = by.get(name)!.flatMap((removal) => doubles.get(removal)?.stays ?? [])
+      return ways.flatMap((way) => leftFor(way, [...passed, name]))
+    }
+    let elsewhere = 0
+    let odd = 0
+    for (const [name, { of, saw, stays }] of doubles) {
+      const left = leftFor(stays)
+      if (out.has(name) || left.every((one) => one === of)) continue
+      // The first way leads to what goes itself, and another one does not
+      if (left[0] === of) elsewhere++
+      if (checked.get(of)?.state !== 'counts') odd++
+      for (const one of saw) by.set(one, [...(by.get(one) ?? []), name])
+      for (const one of saw.toSorted((a, b) => Number(a === of) - Number(b === of))) {
+        const isBack = putbacks.some(([putback, back]) => back === one && !out.has(putback))
+        // No removal takes out what has a higher form
+        if (!isBack && checked.get(one)?.state !== 'newer') out.add(one)
+      }
+    }
+    return { out, by, elsewhere, odd }
+  }
+
+  /** What a removal can name besides an expense that counts. One of them is held, and one never arrives */
+  const typed = { account: id('cash'), amount: money(5), day: '2027-01-11' }
+  const ODD: Texts = [
+    ['wrong', spend(10, { amount: money(-1) })],
+    ['text', '{"a":'],
+    ['newer', '{"form":2}'],
+    ['missing', write('expense', typed, 10, { must: ['later'] })],
+    ['plan', write('made/plan', {}, 10)],
+    ['held', spend(10)],
+  ]
+  const held = new Set([id('held')])
+
+  test(
+    'are taken out for one that stays as the slow way finds it, whatever they name',
+    SLOW,
+    async () => {
+      const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+      const all = [
+        ...names,
+        ...names,
+        ...names,
+        ...names,
+        'never',
+        'cash',
+        ...ODD.map(([name]) => name),
+      ]
+      const logs = names.map((name) => [name, spend(10)] as const)
+      // The same in every history, so they are read once
+      const same = read([...BASE, ...ODD, ...logs])
+      // Without a bias, because small numbers would all pick the same few
+      const step = fc.record({
+        what: fc.constantFrom(...Array<'double'>(12).fill('double'), 'putback', 'remove', 'undo'),
+        of: fc.noBias(fc.constantFrom(...all)),
+        stays: fc.noBias(fc.constantFrom(...all)),
+        any: fc.noBias(fc.nat(999)),
+      })
+      const seen = { out: 0, back: 0, elsewhere: 0, odd: 0 }
+      await fc.assert(
+        fc.property(fc.array(step, { minLength: 25, maxLength: 45 }), (steps) => {
+          const texts: (readonly [string, string])[] = [...logs]
+          const putbacks: [name: string, of: string][] = []
+          steps.forEach(({ what, of, stays, any }, n) => {
+            const own = putbacks.filter(([, back], one) => back === of && (any >> one) % 4)
+            const made = {
+              double: () => remove([of, ...own.map(([one]) => one)], 20 + n, { stays: id(stays) }),
+              putback: () => putback(of, 20 + n),
+              remove: () => remove(of === stays ? [of] : [of, stays], 20 + n),
+              // Takes out any entry so far, a double or a putback included
+              undo: () => remove([texts[any % texts.length]![0]], 20 + n),
+            }[what]()
+            if (what === 'putback') putbacks.push([`${n}`, of])
+            texts.push([`${n}`, made])
+          })
+          const readings = new Map([...same, ...read(texts.slice(logs.length))])
+          const { removed, checked } = merge(readings, BOOK, features, held)
+          const { out, by, elsewhere, odd } = slowly(checked as ReadonlyMap<EntryId, Checked>)
+          expect(removed).toEqual({ out, by })
+          seen.out += out.size
+          seen.back += by.size - out.size
+          seen.elsewhere += elsewhere
+          seen.odd += odd
+        }),
+        { numRuns: 1000 },
+      )
+      expect(Math.min(...Object.values(seen))).toBeGreaterThan(25)
+    },
+  )
+
+  test.each(['never', 'wrong', 'text', 'newer', 'missing', 'held'])(
+    'never go by way of what is no expense that counts: %s',
+    (name) => {
+      const [B, C] = [['B', spend(11)] as const, ['C', spend(12)] as const]
+      const x = ['x', double(name, 'B', 20)] as const
+      const readings = read([...BASE, ...ODD, B, C, x, ['y', double('C', name, 21)]])
+      const { entries, removed } = merge(readings, BOOK, features, held)
+      // The first removal is in effect, and the second one has nothing that stays for C
+      expect(removed.by).toEqual(new Map([[id(name), [id('x')]]]))
+      expect(['B', 'C'].map((one) => entries.get(id(one))!.isThere)).toEqual([true, true])
+    },
+  )
+
+  test('can still go for each other, once the one that stayed goes itself', () => {
+    const logs = ['A', 'B', 'C'].map((name) => [name, spend(10)] as const)
+    // What stayed for A is B, and then C as well. B goes for A by way of C, and nothing is left for C
+    const texts: Texts = [
+      ...logs,
+      ['x', double('A', 'B', 20)],
+      ['y', double('A', 'C', 21)],
+      ['z', double('B', 'A', 22)],
+    ]
+    expect(left(texts)).toBe('C')
+    expect(left([...texts, ['last', double('C', 'A', 23)]])).toBe('C')
+  })
+
+  test.each<[string, (at: number) => [number, number]]>([
+    ['each for the one before it', (at) => [at + 1, at]],
+    // First each for the one after it, and then as many others for the first, from where the last is far away
+    ['most for the far end', (at) => (at < 10_000 ? [at, at + 1] : [at + 1, 0])],
+  ])('in a long chain take no time, %s', SLOW, (_, pairOf) => {
+    const names = Array.from({ length: 20_001 }, (__, at) => `log ${at}`)
+    // They all have the same text, so it is read once
+    const log = readEntry(spend(10), features)
+    const logs = names.map((name) => [id(name), log] as const)
+    const fastest = (pair: typeof pairOf) => {
+      const doubles = names.slice(1).map((___, at) => {
+        const [of, stays] = pair(at)
+        return [`x ${at}`, double(names[of]!, names[stays]!, 11 + at)] as const
+      })
+      const readings = new Map([...read(BASE), ...logs, ...read(doubles)])
+      // A busy computer can pause once. A slow search takes just as long each time
+      const times = Array.from({ length: 3 }, () => {
+        const start = performance.now()
+        const { removed } = merge(readings, BOOK, features)
+        const elapsed = performance.now() - start
+        expect(removed.out.size).toBe(20_000)
+        return elapsed
+      })
+      return Math.min(...times)
+    }
+    // As many doubles without a chain, all for the first one, show how fast this computer is
+    const plain = fastest((at) => [at + 1, 0])
+    const chain = fastest(pairOf)
+    // A slow lookup can hold up both books alike
+    expect(chain).toBeLessThan(2000)
+    // About the same. Looking at much of the chain for each of them takes about 20 times as long, or far longer
+    expect(chain / plain).toBeLessThan(8)
   })
 })
 

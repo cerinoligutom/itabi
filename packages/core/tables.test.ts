@@ -1,6 +1,5 @@
 import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
-import { z } from 'zod'
 
 import { addUp, balancesOn, type Part } from './balances.ts'
 import { day as realDay } from './day.ts'
@@ -8,31 +7,11 @@ import { readEntry } from './entry.ts'
 import type { BookId, DeviceId, EntryId } from './id.ts'
 import { merge, type Journal } from './merge.ts'
 import type { Money } from './money.ts'
-import { entryOf, kind, oneOf } from './shapes.ts'
 import { fillTables, tableOf, type Row, type Table } from './tables.ts'
 import { arrivals, histories } from './testing/histories.ts'
+import { features, groups } from './testing/made-feature.ts'
 import { madeUpId, madeUpText as write } from './testing/made-up.ts'
 import { TEN } from './testing/ten.ts'
-
-// A made-up feature with a table, whose name the core cannot know
-const features = {
-  'made/group': kind(
-    z.object({
-      for: oneOf('spending', 'income'),
-      name: z.string(),
-      parent: entryOf('category').optional(),
-    }),
-    ['name', 'parent'],
-    'category',
-  ),
-}
-const groups = tableOf<typeof features>('made/groups', ({ journal }) => {
-  const rows = new Map<EntryId, Row>()
-  for (const [id, { now }] of journal.entries) {
-    if (now.kind === 'made/group') rows.set(id, { name: now.body.name })
-  }
-  return rows
-})
 
 type Texts = readonly (readonly [id: EntryId, text: string])[]
 const BOOK = madeUpId('book') as BookId

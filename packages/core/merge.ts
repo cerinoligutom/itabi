@@ -68,20 +68,50 @@ export const removedIn = (book: Book): Removed => {
   }
   for (const id of by.keys()) settle(id)
 
-  // Whether one is there that stays for the double, and that this removal does not take out itself
-  const isLeft = ({ saw, stays }: Body<'remove'>): boolean => {
-    // A set takes each name once, and goes on to those that are added on the way
-    const ways = new Set([stays])
-    for (const id of ways) {
-      const one = id && book.get(id)
-      if (!one || one.state !== 'counts' || !LOGS.includes(one.entry.kind)) continue
-      if (out.has(id)) for (const removal of by.get(id)!) ways.add(removals.get(removal)!.stays)
-      else if (!saw.includes(id)) return true
+  const isLog = (id: EntryId): boolean => {
+    const one = book.get(id)
+    return one?.state === 'counts' && LOGS.includes(one.entry.kind)
+  }
+  const isLeft = (id: EntryId, { saw }: Body<'remove'>): boolean =>
+    isLog(id) && !out.has(id) && !saw.includes(id)
+  // One that stayed for each double when it was taken out. Each of these has to be a way that the full search goes too:
+  // from a log that counts, by removals in effect and over such logs that are all out, to one that was there. From here
+  // on, nothing that is out comes back and no removal loses its effect, so a way stays open. What the quick way finds,
+  // the full search then finds as well
+  const stayed = new Map<EntryId, EntryId>()
+  const lastFor = (id: EntryId): EntryId => {
+    const passed: EntryId[] = []
+    let last = id
+    for (let next = stayed.get(id); next && out.has(last); next = stayed.get(last)) {
+      passed.push(last)
+      last = next
     }
-    return false
+    // Straight to the last one from now on, because a chain can have thousands
+    for (const one of passed) stayed.set(one, last)
+    return last
+  }
+  /** One that is there, that stays for the double, and that this removal does not take out itself */
+  const findLeft = (body: Body<'remove'>): EntryId | undefined => {
+    const last = lastFor(body.stays!)
+    if (isLeft(last, body)) return last
+    // That was only one of the ways, so look at all. A set takes each name once, and goes on to those that are added
+    // on the way
+    const ways = new Set([body.stays!])
+    for (const id of ways) {
+      if (isLeft(id, body)) return id
+      if (!isLog(id) || !out.has(id)) continue
+      for (const removal of by.get(id)!) {
+        const { stays } = removals.get(removal)!
+        if (stays) ways.add(stays)
+      }
+    }
+    return undefined
   }
   for (const [id, body] of removals) {
-    if (!body.stays || out.has(id) || !isLeft(body)) continue
+    const left = body.stays && !out.has(id) && findLeft(body)
+    if (!left) continue
+    // A removal can also name what has not arrived, cannot be right or is held. The full search ends there
+    if (isLog(body.of)) stayed.set(body.of, left)
     takeOut(id, body.saw)
     // Besides the double, it lists only what had put the double back. That comes first, because the double goes by it
     for (const one of body.saw) if (one !== body.of) settle(one)
