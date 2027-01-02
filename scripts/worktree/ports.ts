@@ -3,7 +3,13 @@ const FIRST = 4100
 const SIZE = 10
 const BLOCKS = 89
 
-export type Settings = Record<'WEB_PORT' | 'API_PORT' | 'METRO_PORT' | 'DATABASE_NAME', string>
+export type Settings = Record<
+  'WEB_PORT' | 'API_PORT' | 'METRO_PORT' | 'DATABASE_PORT' | 'DATABASE_NAME',
+  string
+> & {
+  /** Only once a database was made */
+  DATABASE_PASSWORD?: string
+}
 
 const start = (name: string) => {
   let sum = 0
@@ -25,6 +31,7 @@ export const settingsFor = (name: string, block: number): Settings => ({
   WEB_PORT: String(FIRST + block * SIZE),
   API_PORT: String(FIRST + block * SIZE + 1),
   METRO_PORT: String(FIRST + block * SIZE + 2),
+  DATABASE_PORT: String(FIRST + block * SIZE + 3),
   DATABASE_NAME: `itabi_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`.slice(0, 63),
 })
 
@@ -32,6 +39,9 @@ export const write = (settings: Settings) =>
   Object.entries(settings)
     .map(([key, value]) => `${key}=${value}\n`)
     .join('')
+
+export const parse = (file: string): Partial<Settings> =>
+  Object.fromEntries([...file.matchAll(/^(\w+)=(.*)$/gm)].map(([, key, value]) => [key, value]))
 
 /** Which block a worktree's settings file belongs to, or nothing if it has none */
 export const blockOf = (file: string) => {

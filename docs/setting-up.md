@@ -4,7 +4,7 @@ For the owner, once per computer. Everything runs with his own GitHub login, and
 
 ## 1. The repository
 
-You need Node 26, pnpm 12, `jq` and GitHub's command line, `gh`, signed in as yourself. `gh auth status` shows whether it is.
+You need Node 26, pnpm 12, Docker, `jq` and GitHub's command line, `gh`, signed in as yourself. `gh auth status` shows whether it is.
 
 ```sh
 gh repo clone cerinoligutom/itabi
@@ -49,7 +49,7 @@ Add this folder as a project, then set these five:
 | Let coordinators approve worker permissions | Off                       | A permission stays your answer                                                                              |
 | Keep computer awake                         | Agent                     | It stays on while something runs                                                                            |
 
-Orca asks once before it runs the set-up in `orca.yaml`. Say yes: it installs the packages and picks ports.
+Orca asks once before it runs the set-up in `orca.yaml`. Say yes: it installs the packages, picks ports and makes a small database in Docker. Without Docker running, everything but the tests of the server works.
 
 If `env | grep ANTHROPIC` prints an address or a key, Claude Code uses that instead of your plan. Take it out of the shell that Orca starts.
 

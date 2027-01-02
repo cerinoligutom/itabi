@@ -67,7 +67,7 @@ Then end your turn. Orca wakes you when a worker is done or has a question. Once
 
 ## Removing a worktree
 
-These steps leave no folder, no entry in git and no local branch. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
+These steps leave no folder, no entry in git, no local branch and no database. Here pull request #31 is merged, `12-money` is the builder's worktree and `12-review` the reviewer's. `git worktree list` shows the paths.
 
 **First, for either kind.** This changes no file and no branch:
 
@@ -80,6 +80,14 @@ id=$(gh pr view 31 --json state,headRefOid --jq 'select(.state == "MERGED").head
 ```
 
 Go on only if it prints `merged:` with an ID, and below that nothing but `!! .env.worktree` and `!! node_modules/`. The set-up makes those two by itself. Look at anything else, and save it outside the worktree or ask the owner. Orca deletes files that git ignores, such as `*.local`, without a word. Then run the check again.
+
+**Then its database, for either kind.** From the main checkout, once it is on the latest `main`:
+
+```sh
+node scripts/worktree/remove.ts /PATH/TO/WORKTREE
+```
+
+It removes the container that the set-up made for this folder, and no other. It says so if there is none, as with an older worktree. Without this step the container stays, and Orca does not mention it. It also works if the folder is already gone. If it says that Docker has to run, start Docker and try again.
 
 **The builder's:**
 
