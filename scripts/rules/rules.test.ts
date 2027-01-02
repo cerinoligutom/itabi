@@ -272,11 +272,13 @@ describe('nothing in the packages escapes the check of types', () => {
         'sync/c.ts: Node overloads setInterval',
         'sync/alias.ts: Node overloads setTimeout',
         'sync/cancel.ts: Node overloads clearTimeout',
+        'sync/stop.ts: Node overloads clearInterval',
       ],
       {
         'packages/parts/sync/a.ts': 'export const wait = () => setTimeout(() => {}, 1)\n',
         'packages/parts/sync/a.test.ts':
           "import { expectTypeOf } from 'vitest'\n\nimport type { wait } from './a.ts'\n\nexpectTypeOf<typeof wait>().returns.toEqualTypeOf<NodeJS.Timeout>()\n",
+        'packages/parts/sync/stop.ts': 'export type Stop = typeof clearInterval\n',
         'packages/parts/sync/cancel.ts': 'export const cancel = clearTimeout\n',
         'packages/parts/sync/alias.ts': 'export const schedule = setTimeout\n',
         'packages/parts/sync/b.ts':
@@ -336,17 +338,35 @@ describe('nothing in the packages escapes the check of types', () => {
       for (const message of messages) expect.soft(result.says, name).toContain(message)
   })
 
-  // Node would mask the error about process in the first lab.
-  test('an import brings all of Node into the core', () => {
+  // Both references would mask errors in the first lab. Require each diagnostic here.
+  test('references bring Node and the browser into the core', () => {
     const result = trial({
       'packages/core/a.ts': '/// <reference types="node" />\n\nexport const a = process.env\n',
+      'packages/core/b.ts': '/// <reference lib="dom" />\nexport const b = window\n',
     }).run(CHECKS.types[0], [...CHECKS.types[1]])
     expect(result.taken).toBe(false)
     expect(result.says).toContain('packages/tsconfig.json does not ask for the types of Node')
+    expect(result.says).toContain('packages/tsconfig.json does not ask for the types of a browser')
   })
 
   test('taken without pnpm: browser zod, local timers, explicit files and tests in Node', () => {
     const { run } = trial({
+      'packages/parts/sync/state.ts': `
+        export type State = 'sending' | 'waiting' | 'done'
+        export const start: State = 'sending'
+      `,
+      'packages/parts/sync/answer.ts': `
+        import { z } from 'zod'
+        import type { State } from './state.ts'
+        export const status = z.object({ state: z.enum(['waiting', 'sending']) })
+        export const first = (s: State): boolean => s === 'done'
+      `,
+      'packages/parts/sync/options.ts': `
+        export interface Options { readonly fetch?: typeof fetch }
+        const get: typeof fetch = fetch
+        export type Clone = typeof structuredClone
+        export type Notify = typeof alert
+      `,
       'packages/parts/sync/reply.ts': `
         import { z } from 'zod'
         export const reply = z.object({ count: z.number() })
@@ -390,6 +410,14 @@ describe('nothing in the packages escapes the check of types', () => {
     ])
     expect(result.says.trim()).toBe('')
     expect(result.taken).toBe(true)
+  })
+
+  test('a missing scripts project cannot pass silently', () => {
+    const { run } = trial()
+    expect(run('unlink', ['scripts/tsconfig.json']).taken).toBe(true)
+    const result = run(CHECKS.types[0], [...CHECKS.types[1]])
+    expect(result.taken).toBe(false)
+    expect(result.says).toContain("TS5083: Cannot read file 'scripts/tsconfig.json'")
   })
 
   test('missing dependencies explain how to install TypeScript', () => {

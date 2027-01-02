@@ -64,28 +64,28 @@ const compare = (program: TS.Program, files: string[], options: TS.CompilerOptio
   const checker = program.getTypeChecker()
   const globalFunction = (decl: TS.Declaration) =>
     ts.isFunctionDeclaration(decl) && program.isSourceFileDefaultLibrary(decl.getSourceFile())
-  const overloaded = (node: TS.Node, scope: TS.SourceFile): string | undefined => {
+  const timer = (node: TS.Node, scope: TS.SourceFile): string | undefined => {
     if (ts.isTypeQueryNode(node)) {
       const symbol =
         node.getSourceFile() === scope
           ? checker.getSymbolAtLocation(node.exprName)
           : checker.resolveName(node.exprName.getText(), scope, ts.SymbolFlags.Value, false)
-      if (symbol?.declarations?.some(globalFunction)) {
-        const other = tests
-          .getTypeChecker()
-          .resolveName(symbol.name, undefined, ts.SymbolFlags.Value, false)
-        if (other?.declarations?.some((d) => NODE.test(d.getSourceFile().fileName)))
-          return symbol.name
-      }
+      // Node adds compatible signatures for fetch and structuredClone. Only global timers
+      // take or return NodeJS.Timeout where a browser uses a number.
+      if (
+        symbol?.declarations?.some(globalFunction) &&
+        /^(set|clear)(Timeout|Interval)$/.test(symbol.name)
+      )
+        return symbol.name
     }
-    return ts.forEachChild(node, (child) => overloaded(child, scope))
+    return ts.forEachChild(node, (child) => timer(child, scope))
   }
   for (const path of files) {
     const file = program.getSourceFile(path)
     if (!file) continue
     const text = declaration(program, path) ?? ''
     const api = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
-    const name = overloaded(file, file) ?? overloaded(api, file)
+    const name = timer(file, file) ?? timer(api, file)
     if (name)
       problems.add(`${local(path)}: Node overloads ${name}. Write the browser type explicitly`)
     if (text !== declaration(tests, path))
@@ -112,7 +112,7 @@ const look = (project: string) => {
   const browser = options.lib?.some((name) => /^lib\.(dom|webworker)/.test(name))
   const compareTypes = browser && project !== TESTS
   const emit = { declaration: true, emitDeclarationOnly: true, noEmit: false, rootDir: '.' }
-  const settings = compareTypes ? { ...options, ...emit } : options
+  const settings = compareTypes ? { ...options, ...emit, stableTypeOrdering: true } : options
   const program = ts.createProgram(fileNames, settings)
   if (fileNames.some((path) => !program.getSourceFile(path)))
     problems.add(`${project}: incomplete file list from TypeScript`)
