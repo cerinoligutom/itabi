@@ -1,4 +1,5 @@
 // Makes a new worktree ready to work in. orca.yaml runs it, and it can be run again at any time: node scripts/worktree/setup.ts
+import '../git/by-folder.ts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'

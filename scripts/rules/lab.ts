@@ -1,4 +1,5 @@
 // A small copy of the repository in a temporary folder, where a rule can be broken on purpose
+import '../git/by-folder.ts'
 import { spawnSync } from 'node:child_process'
 import {
   cpSync,

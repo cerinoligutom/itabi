@@ -1,11 +1,13 @@
 // Starts tests that use git the way “git rebase -x” would, with the variables of a repository made for it.
 // They run in a copy, and no command here inherits a variable of git. So even if by-folder.ts is missing or wrong,
 // only what was made here can change, never the repository these tests belong to
+import '../git/by-folder.ts'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -36,6 +38,21 @@ const who = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', [...who, '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: clean })
 
+// A test that forgets the import, which the configurations have to make up for
+const FORGETFUL = `import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'vitest'
+
+test('a forgetful one', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'forgetful-'))
+  const who = ['-c', 'user.name=a', '-c', 'user.email=a@example.com']
+  execFileSync('git', ['init', '-q'], { cwd })
+  execFileSync('git', [...who, 'commit', '-q', '--allow-empty', '-m', 'a'], { cwd })
+})
+`
+
 beforeAll(() => {
   for (const folder of ['bin', 'tmp', 'copy']) mkdirSync(join(home, folder))
   // A Docker that only notes what it is asked, so that no container is made
@@ -48,6 +65,9 @@ beforeAll(() => {
       filter: (from) => !/(^|\/)(node_modules|\.env[^/]*)$/.test(from),
     })
   symlinkSync(resolve('node_modules'), join(copy, 'node_modules'))
+  writeFileSync(join(copy, 'empty.config.ts'), 'export default {}\n')
+  for (const folder of ['scripts/guarded', 'scripts/rules'])
+    writeFileSync(join(copy, folder, 'forgetful.test.ts'), FORGETFUL)
   git(copy, 'init', '-q')
 })
 afterAll(() => rmSync(home, { recursive: true, force: true }))
@@ -78,10 +98,10 @@ const madeUp = (name: string) => {
 }
 
 /** The names of the tests that passed and failed */
-const vitest = async (args: string[], env: object) => {
+const vitest = async (args: string[], env: object, from = '.') => {
   const report = join(mkdtempSync(join(home, 'report-')), 'report.json')
   const how = ['run', '--reporter=json', `--outputFile=${report}`, ...args]
-  const options = { cwd: copy, env: { ...clean, ...env }, timeout: 170_000 }
+  const options = { cwd: join(copy, from), env: { ...clean, ...env }, timeout: 170_000 }
   const says = await new Promise<string>((done) => {
     execFile('node', [resolve('node_modules/vitest/vitest.mjs'), ...how], options, (_, out, err) =>
       done(`${out}\n${err}`),
@@ -97,36 +117,61 @@ const vitest = async (args: string[], env: object) => {
   return { passed: names('passed').sort(), failed: names('failed') }
 }
 
+const RULES = ['workflow.test.ts', 'rules.test.ts']
+const NO_CONFIG = ['--config', 'empty.config.ts', '--testTimeout=60000', '--hookTimeout=60000']
+const GUARDED = ['a change to a guarded folder does', 'so does moving a file out of one']
+const REMOVE = ['the clean-up takes the full path of a worktree, and nothing else']
+const IN_RULES = [
+  'a new copy is refused, an old one does not block anybody',
+  'inspect the plain merge without running the proposed scripts',
+]
+
 // From each file that uses git, tests that commit and need no Docker. The two kinds of “pnpm test” run apart, because
 // the one with Docker starts with scripts/worktree/database.ts, which takes the variables away by itself
 test.each([
   {
     run: 'pnpm test, without Docker',
-    args: ['scripts/guarded/check.test.ts'],
-    names: ['a change to a guarded folder does', 'so does moving a file out of one'],
+    args: ['scripts/guarded/check.test.ts', 'scripts/guarded/forgetful.test.ts'],
+    names: ['a forgetful one', ...GUARDED],
   },
   {
     run: 'pnpm test, with Docker',
     args: ['scripts/worktree/database.test.ts'],
-    names: ['the clean-up takes the full path of a worktree, and nothing else'],
+    names: REMOVE,
   },
   {
     run: 'pnpm rules',
-    args: ['--config', 'scripts/rules/vitest.config.ts', 'workflow.test.ts', 'rules.test.ts'],
-    names: [
-      'a new copy is refused, an old one does not block anybody',
-      'inspect the plain merge without running the proposed scripts',
-    ],
+    args: ['--config', 'scripts/rules/vitest.config.ts', ...RULES, 'rules/forgetful.test.ts'],
+    names: ['a forgetful one', ...IN_RULES],
+  },
+  // The rest finds neither configuration, so each file has to take the variables away by itself
+  {
+    run: 'another root',
+    args: ['--root', 'scripts/guarded', 'check.test.ts'],
+    names: GUARDED,
+  },
+  {
+    run: 'started in the folder of the test',
+    args: ['check.test.ts'],
+    names: GUARDED,
+    // There the test does not find its script and fails, but only after it has used git
+    from: 'scripts/guarded',
+  },
+  {
+    run: 'another configuration',
+    args: [...NO_CONFIG, 'check.test.ts', 'database.test.ts', ...RULES],
+    names: [...GUARDED, ...REMOVE, ...IN_RULES],
   },
 ])(
   '$run: the repository that the variables of git lead to stays as it was',
-  async ({ run, args, names }) => {
+  async ({ run, args, names, from }) => {
     const { side, variables, state } = madeUp(run)
     const before = state()
     expect(Object.keys(before).length).toBeGreaterThan(10)
-    const ran = await vitest([...args, '-t', names.join('|')], variables)
+    const ran = await vitest([...args, '-t', names.join('|')], variables, from)
     expect.soft(state()).toEqual(before)
-    expect.soft(ran).toEqual({ passed: names, failed: [] })
+    const sorted = [...names].sort()
+    expect.soft(ran).toEqual(from ? { passed: [], failed: names } : { passed: sorted, failed: [] })
     if (run !== 'pnpm test, with Docker') return
     // What runs before the tests asks for the database of its own worktree
     expect(readFileSync(asked, 'utf8')).toContain(nameFor(copy))
@@ -134,6 +179,23 @@ test.each([
   },
   180_000,
 )
+
+// What a file imports runs before its own code. So where each file that can start a program has this import, the
+// variables are gone before any of them does, in whatever order the files import each other
+test('no test, and no helper of one, starts another program without by-folder.ts', () => {
+  const files = globSync([
+    '{apps,packages,scripts}/**/*.test.ts',
+    '{apps,packages}/**/{testing,tests}/**/*.ts',
+    'scripts/**/*.ts',
+  ]).filter((path) => !/(^|\/)node_modules\//.test(path))
+  const starting = files.filter((path) => readFileSync(path, 'utf8').includes('child_process'))
+  expect(starting).toContain('scripts/guarded/check.test.ts')
+  const without = starting.filter(
+    (path) =>
+      !/^import '(\.\.\/)+(scripts\/)?git\/by-folder\.ts'$/m.test(readFileSync(path, 'utf8')),
+  )
+  expect(without).toEqual([])
+})
 
 test('the check of types looks at the files of its own folder', () => {
   const file = 'packages/parts/unnamed/index.ts'

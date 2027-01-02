@@ -1,4 +1,5 @@
 // With the real Docker, and worktrees in a temporary folder. What needs none is asked with a Docker that does not answer
+import '../git/by-folder.ts'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   copyFileSync,
