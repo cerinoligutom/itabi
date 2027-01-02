@@ -13,6 +13,13 @@ export const testDatabase = async () => {
   const database = `test_${randomBytes(8).toString('hex')}`
   const admin = new pg.Client({ host, port, user, password, database: user })
   const pool = new pg.Pool({ host, port, user, password, database, max: 12 })
+  try {
+    await admin.connect()
+    await admin.query(`create database ${database}`)
+  } catch (error) {
+    await Promise.allSettled([pool.end(), admin.end()])
+    throw error
+  }
   const close = async () => {
     try {
       await pool.end()
@@ -21,13 +28,6 @@ export const testDatabase = async () => {
     } finally {
       await admin.end()
     }
-  }
-  try {
-    await admin.connect()
-    await admin.query(`create database ${database}`)
-  } catch (error) {
-    await close().catch(() => {})
-    throw error
   }
   return { pool, close }
 }

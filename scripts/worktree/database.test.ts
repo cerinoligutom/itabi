@@ -1,10 +1,13 @@
 // With the real Docker, and worktrees in a temporary folder. What needs none is asked with a Docker that does not answer
 import { execFileSync, spawn } from 'node:child_process'
 import {
+  copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,17 +22,21 @@ import { nameFor, removeDatabase } from './database.ts'
 const IMAGE = /const IMAGE = '(.+)'/.exec(readFileSync('scripts/worktree/database.ts', 'utf8'))![1]!
 const OFF = { DOCKER_HOST: 'unix:///nowhere' }
 const SET_UP = resolve('scripts/worktree/setup.ts')
-const REMOVE = resolve('scripts/worktree/remove.ts')
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
 
 let home: string
 let main: string
+let remove: string
 beforeAll(() => {
   home = realpathSync.native(mkdtempSync(join(tmpdir(), 'itabi-worktree-')))
   main = join(home, 'main')
   mkdirSync(join(home, 'bin'))
   writeFileSync(join(home, 'bin/pnpm'), '#!/bin/sh\n', { mode: 0o755 })
   execFileSync('git', ['init', '-q', main])
+  remove = join(main, 'remove.ts')
+  copyFileSync('package.json', join(main, 'package.json'))
+  copyFileSync('scripts/worktree/remove.ts', remove)
+  copyFileSync('scripts/worktree/database.ts', join(main, 'database.ts'))
   const who = ['-c', 'user.name=a', '-c', 'user.email=a@example.com']
   git(...who, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'a')
   return () => rmSync(home, { recursive: true, force: true })
@@ -58,7 +65,7 @@ const run = (script: string, args: string[], cwd = home, env = {}) =>
 
 test('each worktree gets one database, which goes with it and leaves nothing', async () => {
   // Two set-ups at once for the first, and a second one whose name differs by a space at the end
-  const [one, two] = [withDatabase('a'), withDatabase('a ')]
+  const [one, two] = [withDatabase('group/a'), withDatabase('group/a ')]
   const ran = await Promise.all([one, one, two].map((folder) => run(SET_UP, [], folder)))
   for (const { status, says } of ran) {
     expect(status).toBe(0)
@@ -77,15 +84,17 @@ test('each worktree gets one database, which goes with it and leaves nothing', a
   expect(ran[0]!.says).not.toContain(password.split('=')[1])
   expect(readFileSync(join(one, '.env.worktree'), 'utf8')).toMatch(/^(\w+_PORT=\d+\n){3}$/)
 
-  expect(await run(REMOVE, [one])).toEqual({ status: 0, says: `Removed the database of ${one}\n` })
-  expect(await run(REMOVE, [one])).toMatchObject({
+  expect(await run(remove, [one])).toEqual({ status: 0, says: `Removed the database of ${one}\n` })
+  expect(await run(remove, [one])).toMatchObject({
     status: 0,
     says: expect.stringMatching(/There is no database of/),
   })
   expect(look(two).State.Running).toBe(true)
-  // A folder that is gone already
+  // Both the worktree and its parent are gone already
+  git('worktree', 'remove', '--force', one)
   git('worktree', 'remove', '--force', two)
-  expect(await run(REMOVE, [two])).toEqual({ status: 0, says: `Removed the database of ${two}\n` })
+  rmdirSync(join(home, 'group'))
+  expect(await run(remove, [two])).toEqual({ status: 0, says: `Removed the database of ${two}\n` })
   expect(docker('ps', '-aq', '--filter', `name=${nameFor(two)}`)).toBe('')
 }, 90_000)
 
@@ -99,7 +108,7 @@ test('a container that only has the name is neither used nor removed', async () 
     status: 0,
     says: expect.stringMatching(/NO DATABASE[^]*is not the database of/),
   })
-  expect(await run(REMOVE, [folder])).toMatchObject({
+  expect(await run(remove, [folder])).toMatchObject({
     status: 1,
     says: expect.stringMatching(/is not the database of/),
   })
@@ -111,11 +120,32 @@ test('without Docker, the set-up does the rest and ends well, and the clean-up d
   const { status, says } = await run(SET_UP, [], folder, OFF)
   expect(status).toBe(0)
   expect(says).toMatch(/c is ready:[^]*NO DATABASE[^]*Docker does not answer/)
-  for (const path of [folder, join(home, 'gone')])
-    expect(await run(REMOVE, [path], home, OFF)).toMatchObject({
+  for (const path of [folder, join(home, 'gone'), join(home, 'gone', 'also', 'gone')])
+    expect(await run(remove, [path], home, OFF)).toMatchObject({
       status: 1,
       says: expect.stringMatching(/may still have a database/),
     })
+})
+
+test('a final carriage return belongs to the worktree name', async () => {
+  const neighbour = worktree('end')
+  const folder = worktree('end\r')
+  const file = join(folder, '.env.worktree')
+  const { status, says } = await run(SET_UP, [], folder, OFF)
+  expect(status).toBe(0)
+  expect(says).toContain('NO DATABASE')
+  expect(existsSync(join(neighbour, '.env.worktree'))).toBe(false)
+  expect(existsSync(file)).toBe(true)
+  expect((await run(remove, [folder], main, OFF)).says).toContain('may still have a database')
+})
+
+test('the set-up only prints the three ports from an old file', async () => {
+  const folder = worktree('old')
+  const ports = 'WEB_PORT=4100\nAPI_PORT=4101\nMETRO_PORT=4102\n'
+  writeFileSync(join(folder, '.env.worktree'), ports + 'DATABASE_PASSWORD=made-up\n')
+  const { says } = await run(SET_UP, [], folder, OFF)
+  expect(says).toContain(ports)
+  expect(says).not.toContain('made-up')
 })
 
 test('the clean-up takes the full path of a worktree, and nothing else', async () => {
@@ -129,11 +159,28 @@ test('the clean-up takes the full path of a worktree, and nothing else', async (
     [`${folder}/../d`, 'not a full path'],
     [link, 'is a link'],
     [join(link, 'inside'), 'behind one'],
+    [join(link, 'gone', 'inside'), 'behind one'],
     [main, 'is the main checkout'],
     [home, 'or no worktree'],
   ] as const) {
-    const ran = await run(REMOVE, path === undefined ? [] : [path], folder, OFF)
+    const ran = await run(remove, path === undefined ? [] : [path], folder, OFF)
     expect(ran.status).toBe(1)
     expect(ran.says).toContain(why)
+  }
+})
+
+test('a .git file alone does not make a linked worktree of this repository', async () => {
+  const other = join(home, 'other')
+  const foreign = join(home, 'foreign')
+  git('clone', '-q', '--separate-git-dir', join(home, 'separate'), main, other)
+  git('-C', other, 'worktree', 'add', '-q', '--detach', foreign)
+  const fake = join(home, 'fake')
+  mkdirSync(fake)
+  const replaced = worktree('replaced')
+  for (const folder of [fake, replaced]) writeFileSync(join(folder, '.git'), 'no worktree\n')
+  for (const folder of [other, foreign, fake, replaced]) {
+    const ran = await run(remove, [folder], other, OFF)
+    expect(ran.status).toBe(1)
+    expect.soft(ran.says).toContain('no worktree')
   }
 })

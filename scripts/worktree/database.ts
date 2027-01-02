@@ -8,9 +8,20 @@ const IMAGE = 'postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb0
 const LABEL = 'com.zeferinix.itabi.worktree'
 const USER = 'itabi'
 
-/** The folder of this worktree, as git has it. Only the line end goes, because a name can end with a space */
+/** Git adds one newline. A space or a carriage return before it belongs to the name */
 export const worktree = () =>
-  execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).replace(/\r?\n$/, '')
+  execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).slice(0, -1)
+
+/** The main checkout first, then its linked worktrees. With -z git gives the paths unquoted */
+export const worktrees = (cwd: string) =>
+  execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  })
+    .split('\0')
+    .filter((field) => field.startsWith('worktree '))
+    .map((field) => field.slice('worktree '.length))
 
 export const nameFor = (folder: string) =>
   `itabi-postgres-${createHash('sha256').update(folder).digest('hex').slice(0, 32)}`

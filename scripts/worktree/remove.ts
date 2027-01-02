@@ -2,7 +2,7 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-import { removeDatabase } from './database.ts'
+import { removeDatabase, worktrees } from './database.ts'
 
 const folder = process.argv[2] ?? ''
 const look = (path: string) => lstatSync(path, { throwIfNoEntry: false })
@@ -12,12 +12,21 @@ const refuse = (why: string) => {
 }
 
 if (resolve(folder) !== folder) refuse('is not a full path, as “git worktree list” shows it')
-const there = look(folder)
-const real = there ? folder : dirname(folder)
-if (there?.isSymbolicLink() || realpathSync.native(real) !== real)
+let real = folder
+while (!look(real)) real = dirname(real)
+if (look(real)?.isSymbolicLink() || realpathSync.native(real) !== real)
   refuse('is a link, or behind one')
-// Only the main checkout has a folder of that name. In a worktree it is a file
-if (there && !look(join(folder, '.git'))?.isFile()) refuse('is the main checkout, or no worktree')
+if (real === folder) {
+  // Git can still list a worktree whose folder has been replaced. Ask from both ends.
+  const [main, ...linked] = worktrees(import.meta.dirname)
+  const wrong = 'is the main checkout, or no worktree of this repository'
+  if (!linked.includes(folder) || !look(join(folder, '.git'))?.isFile()) refuse(wrong)
+  try {
+    if (worktrees(folder)[0] !== main) refuse(wrong)
+  } catch {
+    refuse(wrong)
+  }
+}
 
 try {
   const found = removeDatabase(folder)
