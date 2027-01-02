@@ -55,13 +55,18 @@ export const exact = (minor: bigint, currency: Currency['id']): Sum =>
  */
 export const total = (sums: Iterable<Sum>, currency: Currency['id']): Sum => {
   let minor = 0n
+  let isTooLarge = false
   for (const sum of sums) {
-    if (sum === TOO_LARGE) return sum
+    // The rest is checked all the same, so that the order has no say in what is refused
+    if (sum === TOO_LARGE) {
+      isTooLarge = true
+      continue
+    }
     const one = checked(sum)
     if (one.currency !== currency) throw new TypeError('amounts of two currencies')
     minor += BigInt(one.minor)
   }
-  return exact(minor, currency)
+  return isTooLarge ? TOO_LARGE : exact(minor, currency)
 }
 
 /**

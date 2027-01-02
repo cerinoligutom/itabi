@@ -3,7 +3,7 @@ import type { Day } from './day.ts'
 import type { DeviceId, EntryId } from './id.ts'
 import type { Kinds, Written } from './kinds.ts'
 import { listed, setterOf, type Journal } from './merge.ts'
-import { exact, type Sum } from './money.ts'
+import { exact, money, type Money, type Sum } from './money.ts'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -49,8 +49,8 @@ export const stretchesIn = (
 export type Move = {
   readonly id: EntryId
   readonly written: Written
-  /** Below zero for what leaves the account */
-  readonly minor: number
+  /** Below zero for what leaves the account. A fee is part of it */
+  readonly amount: Money
   /** When its day starts in UTC */
   readonly midnight: number
   /** The entry that set its day */
@@ -67,16 +67,17 @@ export const movesIn = (journal: Journal): { moves: Map<EntryId, Move[]>; apart:
     if (!isThere) continue
     if (now.kind !== 'expense' && now.kind !== 'income' && now.kind !== 'transfer') continue
     const { amount, day } = now.body
+    const { currency } = amount
     const sides: [EntryId, number][] = []
     let fits = true
     if (now.kind === 'transfer') {
       const { from, to, fee } = now.body
       sides.push([from, -amount.minor - (fee?.amount.minor ?? 0)], [to, amount.minor])
-      fits = from !== to && (!fee || fee.amount.currency === amount.currency)
+      fits = from !== to && (!fee || fee.amount.currency === currency)
     } else sides.push([now.body.account, now.kind === 'income' ? amount.minor : -amount.minor])
     for (const [account] of sides) {
       const held = entries.get(account)?.now
-      if (held?.kind !== 'account' || held.body.balance.currency !== amount.currency) fits = false
+      if (held?.kind !== 'account' || held.body.balance.currency !== currency) fits = false
     }
     if (!fits) {
       apart.add(id)
@@ -86,7 +87,8 @@ export const movesIn = (journal: Journal): { moves: Map<EntryId, Move[]>; apart:
     const set = entries.get(setter)!.now.written
     const midnight = Date.parse(day)
     for (const [account, minor] of sides) {
-      listed(moves, account).push({ id, written: now.written, minor, midnight, setter, set })
+      const own = { id, written: now.written, amount: money(minor, currency) }
+      listed(moves, account).push({ ...own, midnight, setter, set })
     }
   }
   return { moves, apart }
@@ -97,7 +99,7 @@ export type Count = {
   readonly id: EntryId
   readonly account: EntryId
   readonly written: Written
-  readonly minor: number
+  readonly amount: Money
   readonly knew: ReadonlySet<EntryId>
   readonly isThere: boolean
   /** The one that it builds on, also if that was taken out. Only an account has none */
@@ -110,15 +112,14 @@ export const lastCountsIn = (entries: Journal['entries']): Map<EntryId, Count> =
   for (const [id, { isThere, now }] of entries) {
     const { written } = now
     if (now.kind === 'account') {
-      const { minor } = now.body.balance
-      const first = { id, account: id, written, minor, knew: new Set<EntryId>() }
+      const first = { id, account: id, written, amount: now.body.balance, knew: new Set<EntryId>() }
       counts.set(id, { ...first, isThere: true, before: undefined })
     } else if (now.kind === 'count') {
       const { account, amount, before, knew } = now.body
       // What it names is earlier. If that leads nowhere, or to another account, its own account comes before it
       const named = counts.get(before)
       const own = named?.account === account ? named : counts.get(account)
-      const one = { id, account, written, minor: amount.minor, knew: new Set(knew), isThere }
+      const one = { id, account, written, amount, knew: new Set(knew), isThere }
       counts.set(id, { ...one, before: own })
     }
   }
@@ -181,7 +182,7 @@ const beyondOf = (moves: readonly Move[], isInside: (move: Move, count: Count) =
   const byDay = moves.toSorted((a, b) => a.midnight - b.midnight)
   const bySetter = new Map(byDay.map((move) => [move.setter, move]))
   const sums = [0n]
-  for (const { minor } of byDay) sums.push(sums.at(-1)! + BigInt(minor))
+  for (const { amount } of byDay) sums.push(sums.at(-1)! + BigInt(amount.minor))
 
   return (count: Count): bigint => {
     const { clock } = count.written
@@ -192,14 +193,14 @@ const beyondOf = (moves: readonly Move[], isInside: (move: Move, count: Count) =
       else end = middle
     }
     // Up to here, every day was over long before the count
-    let rest = BigInt(count.minor) - sums[at]!
+    let rest = BigInt(count.amount.minor) - sums[at]!
     for (let move = byDay[at]; move && move.midnight - FAR < clock; move = byDay[++at]) {
-      if (isInside(move, count)) rest -= BigInt(move.minor)
+      if (isInside(move, count)) rest -= BigInt(move.amount.minor)
     }
     // And what begins long after it is in only if the count lists it
     for (const setter of count.knew) {
       const move = bySetter.get(setter)
-      if (move && move.midnight - FAR >= clock) rest -= BigInt(move.minor)
+      if (move && move.midnight - FAR >= clock) rest -= BigInt(move.amount.minor)
     }
     return rest
   }
@@ -210,8 +211,8 @@ export type Balance = {
   readonly last: EntryId
   readonly amount: Sum
   /**
-   * All that is in the amount, also where that is too large. In `knew`, a new count lists the `setter` of those that
-   * were written in the last three days.
+   * All that is in the amount, also where that is too large. In `knew`, a new count lists the `setter` of each one
+   * whose purchase itself was written in the last three days, by `written.clock`.
    */
   readonly moves: readonly Move[]
   /** The unexplained part of the last count, and of each that it builds on and that is there */
@@ -279,7 +280,7 @@ export const balancesOn = <Features extends Kinds>(
     const own = moves.get(account) ?? []
     const last = lasts.get(account)!
     const held: Move[] = []
-    let amount = BigInt(last.minor)
+    let amount = BigInt(last.amount.minor)
     for (const move of own) {
       const settled = isInside(move, last)
       if (settled === undefined) {
@@ -287,7 +288,7 @@ export const balancesOn = <Features extends Kinds>(
       }
       if (!settled && move.midnight > today) continue
       held.push(move)
-      if (!settled) amount += BigInt(move.minor)
+      if (!settled) amount += BigInt(move.amount.minor)
     }
 
     const beyond = beyondOf(own, isInside)

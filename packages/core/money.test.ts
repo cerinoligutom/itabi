@@ -139,10 +139,18 @@ describe('a total', () => {
     expect(totalOf([...sums(1), TOO_LARGE], 'php')).toBe(TOO_LARGE)
   })
 
-  test('is never of two currencies, and never of half a unit', () => {
-    expect(() => totalOf([money(1, 'php'), money(1, 'jpy')], 'php')).toThrow(TypeError)
-    for (const wrong of [0.5, MAX + 1]) {
-      expect(() => totalOf([{ minor: wrong, currency: 'php' }], 'php')).toThrow(RangeError)
+  test('is never of two currencies, and never of half a unit, wherever that stands', () => {
+    const fine = money(1, 'php')
+    const wrong = [
+      [money(1, 'jpy'), TypeError],
+      [{ minor: 0.5, currency: 'php' }, RangeError],
+      [{ minor: MAX + 1, currency: 'php' }, RangeError],
+    ] as const
+    for (const [one, error] of wrong) {
+      for (const other of [fine, TOO_LARGE] as const) {
+        expect(() => totalOf([one, other], 'php')).toThrow(error)
+        expect(() => totalOf([other, one], 'php')).toThrow(error)
+      }
     }
   })
 })

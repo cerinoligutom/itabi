@@ -2,7 +2,15 @@ import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 
-import { answersIn, balancesOn, isIn, lastCountsIn, movesIn, stretchesIn } from './balances.ts'
+import {
+  answersIn,
+  balancesOn,
+  isIn,
+  lastCountsIn,
+  movesIn,
+  stretchesIn,
+  type Move,
+} from './balances.ts'
 import { day as realDay } from './day.ts'
 import { readEntry } from './entry.ts'
 import type { BookId, DeviceId, EntryId } from './id.ts'
@@ -31,8 +39,11 @@ const write = (what: string, body: unknown, when: string, place: Place = {}): st
   const written = { at: time(order), clock: time(when), number, offset, tick: 0, zone: 'Made/Up' }
   return madeUpText(what, body, 0, { by: madeUpId(by), written, ...more })
 }
-const account = (name: string, minor = 900, currency = 'peso', when = '2027-01-01T08:00') =>
-  [name, write('account', { balance: money(minor, currency), name, type: 'hand' }, when)] as const
+const account = (name: string, minor = 900, currency = 'peso', when = '2027-01-01T08:00') => {
+  const body = { balance: money(minor, currency), name, type: 'hand' }
+  // Its clock can be ahead, and its place in the order stays before everything else
+  return [name, write('account', body, when, { order: '2027-01-01T08:00' })] as const
+}
 const BASE: Texts = [
   ['peso', write('currency', { code: 'PHP', decimals: 2, symbol: '₱' }, '2027-01-01T07:00')],
   ['yen', write('currency', { code: 'JPY', decimals: 0, symbol: '¥' }, '2027-01-01T07:01')],
@@ -732,6 +743,23 @@ describe('a number beyond the exact range', () => {
     expect(open(less(10)).amount()).toBe(TOO_LARGE)
   })
 
+  test('leaves each entry that makes it up with its currency', () => {
+    const yen = write(
+      'income',
+      { account: id('coins'), amount: money(7, 'yen'), day: '2027-01-05' },
+      '2027-01-05T12:00',
+    )
+    const moved = move('2027-01-06T12:00', { fee: { amount: money(1) } })
+    const nothing = spend('2027-01-07T12:00', { amount: money(0) })
+    const { accounts } = open([...more(10), ['Y', yen], ['M', moved], ['N', nothing]])
+    const amounts = (name: string) => accounts.get(id(name))!.moves.map(({ amount }) => amount)
+    expect(accounts.get(id('cash'))!.amount).toBe(TOO_LARGE)
+    const ten = Array.from({ length: 10 }, () => money(MOST))
+    expect(amounts('cash')).toEqual([...ten, money(100), money(0)])
+    expect(amounts('bank')).toEqual([money(-101)])
+    expect(amounts('coins')).toEqual([money(7, 'yen')])
+  })
+
   test('loses nothing on the way to a result that fits', () => {
     const odd = ['odd', earn('2027-01-04T12:00', 1)] as const
     for (const texts of [
@@ -783,7 +811,11 @@ describe('made-up histories', () => {
     other: fc.nat(),
     minor: fc.oneof(fc.nat(50), fc.integer({ min: MOST - 3, max: MOST })),
   })
-  const history = fc.array(step, { maxLength: 30 }).map((steps) => {
+  // The clock that opened an account can be far ahead, even of the day on screen
+  const opening = fc.constantFrom('2027-01-01T08:00', '2027-01-06T08:00', '2027-01-12T08:00')
+  const book = fc.tuple(fc.array(step, { maxLength: 30 }), opening)
+  const history = book.map(([steps, opened]) => {
+    const base = BASE.map((one) => (one[0] === 'cash' ? account('cash', 900, 'peso', opened) : one))
     const texts: [string, string][] = []
     const numbers = [1, 1]
     let now = time('2027-01-01T12:00')
@@ -791,7 +823,7 @@ describe('made-up histories', () => {
       now += after * 60_000
       const clock = now + off * 60_000
       const day = new Date(clock + offset * 60_000 + days * 86_400_000).toISOString().slice(0, 10)
-      const names = [...BASE, ...texts].map(([name]) => name)
+      const names = [...base, ...texts].map(([name]) => name)
       const pick = (from: number, kinds: string) => {
         const some = names.filter((name) => kinds.includes(name[0]!))
         return some[from % some.length] ?? names[from % names.length]!
@@ -836,59 +868,80 @@ describe('made-up histories', () => {
       const text = madeUpText(real, body, 0, { by: madeUpId(`phone ${by}`), written })
       texts.push([`${first ?? 'x'}${n}`, text])
     })
-    return [...BASE, ...texts]
+    return [...base, ...texts]
   })
-  const days = fc.constantFrom('2027-01-04', '2027-01-08', '2027-02-10').map(realDay)
+  const days = fc.constantFrom('2027-01-02', '2027-01-04', '2027-01-08', '2027-02-10').map(realDay)
   const none = new Map<EntryId, DeviceId>()
 
+  /** Works each account out again, move by move as the record has it, and in whole numbers without a limit */
+  const compare = (texts: Texts, day: ReturnType<typeof realDay>) => {
+    const journal = journalOf(texts) as unknown as Journal
+    const { accounts, questions } = balancesOn(journal, day, none)
+    const { moves } = movesIn(journal)
+    const lasts = lastCountsIn(journal.entries)
+    const stretches = stretchesIn(journal.checked, none)
+    const answers = answersIn(journal.entries)
+    const seen = { asked: questions.length, parts: 0, offScreen: 0 }
+    for (const [name, found] of accounts) {
+      const own = moves.get(name) ?? []
+      const row = [lasts.get(name)!]
+      for (let one = row[0]!.before; one; one = one.before) if (one.isThere) row.push(one)
+      const inside = row.map((at) => own.filter((one) => isIn(one, at, stretches, answers)))
+      const sum = (some: readonly Move[], but: readonly Move[] = []) =>
+        some.reduce((all, one) => (but.includes(one) ? all : all + BigInt(one.amount.minor)), 0n)
+      const last = row[0]!
+      const first = row.at(-1)!
+      const { currency } = first.amount
+      const parts = row.slice(0, -1).map((here, at) => {
+        const [now, before] = [inside[at]!, inside[at + 1]!]
+        const grown = BigInt(here.amount.minor) - BigInt(row[at + 1]!.amount.minor)
+        return [here.id, grown - sum(now, before) + sum(before, now)] as const
+      })
+      expect([...found.unexplained]).toEqual(parts.map(([at, part]) => [at, exact(part, currency)]))
+
+      // Rule 5: what is in the last count, and everything up to the day on screen that is not
+      const due = own.filter((one) => inside[0]!.includes(one) || one.midnight <= Date.parse(day))
+      expect(found.moves).toEqual(due)
+      const amount = BigInt(last.amount.minor) + sum(due, inside[0])
+      expect(found.amount).toEqual(exact(amount, currency))
+      // So the first count, what came since and the unexplained parts make it. What is in the first count is in
+      // there already, also if the last one does not have it and its day is not on screen yet
+      const unexplained = parts.reduce((all, [, part]) => all + part, 0n)
+      const since = sum(due) - sum(inside.at(-1)!)
+      expect(amount).toBe(BigInt(first.amount.minor) + since + unexplained)
+      seen.parts += parts.length
+      seen.offScreen += inside.at(-1)!.filter((one) => !due.includes(one)).length
+    }
+    return seen
+  }
+
   test('every account adds up: its first count, what came since and the unexplained parts', async () => {
-    let parts = 0
-    let asked = 0
+    const all = { asked: 0, parts: 0 }
     await fc.assert(
       fc.property(history, days, (texts, day) => {
-        const journal = journalOf(texts) as unknown as Journal
-        const { accounts, questions } = balancesOn(journal, day, none)
-        asked += questions.length
-        const { moves } = movesIn(journal)
-        const lasts = lastCountsIn(journal.entries)
-        const stretches = stretchesIn(journal.checked, none)
-        const answers = answersIn(journal.entries)
-        for (const [name, found] of accounts) {
-          // Each step as the record has it, move by move and in whole numbers without a limit
-          const own = moves.get(name) ?? []
-          const inside = (at: ReturnType<typeof lasts.get>) =>
-            own.filter((one) => isIn(one, at!, stretches, answers)).map((one) => one.id)
-          const sum = (some: EntryId[], but: EntryId[]) =>
-            own.reduce((all, one) => {
-              const plays = some.includes(one.id) && !but.includes(one.id)
-              return plays ? all + BigInt(one.minor) : all
-            }, 0n)
-          const fits = (minor: bigint) => exact(minor, currency)
-          const held = journal.entries.get(name)!.now
-          const { currency } = (held as Extract<typeof held, { kind: 'account' }>).body.balance
-          const row = [lasts.get(name)!]
-          for (let one = row[0]!.before; one; one = one.before) if (one.isThere) row.push(one)
-          let all = 0n
-          const wanted = row.slice(0, -1).map((here, at) => {
-            const [now, before] = [inside(here), inside(row[at + 1])]
-            const part =
-              BigInt(here.minor) - BigInt(row[at + 1]!.minor) - sum(now, before) + sum(before, now)
-            all += part
-            parts++
-            return [here.id, fits(part)]
-          })
-          expect([...found.unexplained]).toEqual(wanted)
-          const first = row.at(-1)!
-          const made = found.moves.map((one) => one.id)
-          expect(made).toEqual(expect.arrayContaining(inside(first)))
-          const since = sum(made, inside(first))
-          expect(found.amount).toEqual(fits(BigInt(first.minor) + since + all))
-        }
+        const seen = compare(texts, day)
+        all.asked += seen.asked
+        all.parts += seen.parts
       }),
       { numRuns: 400 },
     )
     // So that it is known to have looked at something
-    expect(Math.min(parts, asked)).toBeGreaterThan(50)
+    expect(Math.min(all.asked, all.parts)).toBeGreaterThan(50)
+  })
+
+  test('an account adds up with an entry that only its first count has, and whose day is not on screen', () => {
+    const texts: Texts = [
+      BASE[0]!,
+      account('cash', 100, 'peso', '2027-01-11T18:00'),
+      ['A', spend('2027-01-11T19:00', {}, { order: '2027-01-02T12:00' })],
+      ['x', answer('before', ['A', 'cash'], 'A', '2027-01-12T12:00')],
+      ['one', count('2027-01-10T12:00', 100, 'cash', [], { order: '2027-01-13T12:00' })],
+    ]
+    const day = realDay('2027-01-10')
+    expect(compare(texts, day)).toEqual({ asked: 0, parts: 1, offScreen: 1 })
+    const cash = balancesOn(journalOf(texts), day, none).accounts.get(id('cash'))!
+    expect([cash.amount, cash.moves]).toEqual([money(100), []])
+    expect([...cash.unexplained]).toEqual([[id('one'), money(-5)]])
   })
 
   test('any order of arrival gives the same, in the same order', async () => {
