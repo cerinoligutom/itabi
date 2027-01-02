@@ -16,7 +16,8 @@ export const testDatabase = async () => {
   const close = async () => {
     try {
       await pool.end()
-      await admin.query(`drop database if exists ${database} with (force)`)
+      // Postgres waits for connections that are still closing. “with (force)” would cut them off, and that error reaches the tests
+      await admin.query(`drop database if exists ${database}`)
     } finally {
       await admin.end()
     }
