@@ -128,7 +128,8 @@ const TABLES = Object.entries({
 
 // Half a character, such as one part of an emoji cut in two, has no bytes of its own. In a store, two of them can
 // become the same
-const isWhole = (held: unknown): held is string => typeof held === 'string' && held.isWellFormed()
+export const isWhole = (held: unknown): held is string =>
+  typeof held === 'string' && held.isWellFormed()
 
 // Besides its items, a list only has its length. What a failed search put at -1 would be lost in a copy without a word
 const isList = (held: unknown): held is readonly unknown[] =>
