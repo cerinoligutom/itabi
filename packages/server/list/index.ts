@@ -1,7 +1,7 @@
 // One list of locked entries per book. Entries are added at its end and never change
 import { join } from 'node:path'
 
-import { and, asc, eq, gt, inArray, max } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, max, sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import type { Pool } from 'pg'
@@ -45,9 +45,16 @@ const alone = async <T>(pool: Pool, run: (db: NodePgDatabase) => Promise<T>) => 
   }
 }
 
-/** Brings the tables up to date */
+/** Any number will do, as long as nothing else of ours takes the same one */
+const PREPARING = 103
+
+/** Brings the tables up to date. Another process that does so at the same time waits. If this one breaks, its connection closes, and that lets go too */
 export const prepare = (pool: Pool) =>
-  alone(pool, (db) => migrate(db, { migrationsFolder: join(import.meta.dirname, 'migrations') }))
+  alone(pool, async (db) => {
+    await db.execute(sql`select pg_advisory_lock(${PREPARING})`)
+    await migrate(db, { migrationsFolder: join(import.meta.dirname, 'migrations') })
+    await db.execute(sql`select pg_advisory_unlock(${PREPARING})`)
+  })
 
 export const openList = async (pool: Pool) => {
   await ready()
