@@ -227,6 +227,7 @@ printf '%s' "$REVIEWS"
     join(home, 'pnpm'),
     `#!/bin/sh
 echo "$*" >> "$HOME/calls"
+if test "$1" = commitlint; then cat > "$HOME/title" || exit 1; fi
 test "$1" != "$FAIL"
 `,
     { mode: 0o755 },
@@ -291,6 +292,13 @@ test.each(['fork', 'guarded'])('only the owner can approve %s for this run', (na
   expect(accepted('example', 'rejected', name)).toBe(false)
   expect(accepted('example', 'approved', name === 'fork' ? 'guarded' : 'fork')).toBe(false)
   expect(run(job, { OWNER: 'example', ENVIRONMENT: name, REVIEWS: '[]' }).status).not.toBe(0)
+})
+
+test('the commitlint stand-in reads the title even when it arrives late', () => {
+  const TITLE = 'feat(repo): late title'
+  const step = { run: `{ sleep 0.2; printf '%s' "$TITLE"; } | pnpm commitlint` }
+  expect(run({ steps: [step] }, { TITLE }).status).toBe(0)
+  expect(readFileSync(join(home, 'title'), 'utf8')).toBe(TITLE)
 })
 
 test('the build needs permission and propagates every failed command', () => {
